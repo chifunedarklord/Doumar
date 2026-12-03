@@ -18,7 +18,7 @@ def quick_add_main(page):
     if not user:
         from core.tray import open_window
         page.add(ft.Column([ft.Text('Đăng nhập để thêm lịch', size=24, weight=ft.FontWeight.W_600),
-            ft.Text('Mở TaskFlow và đăng nhập tài khoản trên máy này trước.', color='#666666'),
+            ft.Text('Đăng nhập TaskFlow để tiếp tục.', color='#666666'),
             ft.OutlinedButton('Mở TaskFlow', on_click=lambda e: open_window())], spacing=18))
         return
     soon = (datetime.now() + timedelta(minutes=15)).replace(second=0, microsecond=0)
@@ -56,4 +56,4 @@ def quick_add_main(page):
     page.add(ft.Column([ft.Text('Thêm lịch nhanh', size=26, weight=ft.FontWeight.W_600),
         ft.Text(user.full_name or user.username, size=13, color='#666666'), title,
         ft.Row([day, time]), ft.Row([duration, reminder]), message, ft.Row([button, ft.TextButton('Mở TaskFlow', on_click=lambda e: open_window())]),
-        ft.Text('Lưu được khi mất mạng. Để nhận thông báo sau khi đóng cửa sổ, bật nhắc nền trong Cài đặt.', size=13, color='#666666')], spacing=18, scroll=ft.ScrollMode.AUTO, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
+        ft.Text('Lưu ngoại tuyến. Bật Nhắc nền để nhận nhắc khi đóng app.', size=13, color='#666666')], spacing=18, scroll=ft.ScrollMode.AUTO, expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))

@@ -150,10 +150,10 @@ class PlanningTests(unittest.TestCase):
         self.assertNotIn('Giờ làm việc: 08:00', context)
         self.assertFalse(_make_fallback_plan('mai đi du lịch')['ready_to_save'])
 
-    def test_draft_cannot_save_and_ready_plan_confirmation(self):
+    def test_draft_requires_explicit_confirmation_and_ready_plan_saves(self):
         import flet as ft
         from components.ai_plan import build_plan
-        page = SimpleNamespace(update=lambda: None)
+        page = SimpleNamespace(update=lambda: None, overlay=[])
         draft = {'suggested_tasks':[self.item(False)], 'ready_to_save':False}
         card = build_plan(draft, page, self.uid, lambda: None, lambda _: None)
         def controls(node):
@@ -164,16 +164,32 @@ class PlanningTests(unittest.TestCase):
             if isinstance(content, ft.Control):
                 yield from controls(content)
         buttons = [c for c in controls(card) if isinstance(c, ft.TextButton) and c.content == 'Xác nhận lưu']
-        self.assertTrue(buttons[0].disabled)
+        self.assertFalse(buttons[0].disabled)
         buttons[0].on_click(None)
         self.assertEqual(Storage.get_tasks(self.uid), [])
-        draft['ready_to_save'] = True
+        dialog = page.overlay[-1]
+        self.assertTrue(dialog.open)
+        dialog.actions[0].on_click(None)
+        self.assertEqual(Storage.get_tasks(self.uid), [])
+        boxes = [c for c in controls(card) if isinstance(c, ft.Checkbox)]
+        self.assertFalse(boxes[0].disabled)
+        boxes[0].value = True
+        boxes[0].on_change(None)
+        bulk = next(c for c in controls(card) if isinstance(c, ft.OutlinedButton))
+        self.assertEqual(bulk.content, 'Xác nhận lưu (1)')
+        self.assertFalse(bulk.disabled)
+        bulk.on_click(None)
+        page.overlay[-1].actions[1].on_click(None)
+        self.assertEqual(len(Storage.get_tasks(self.uid)), 1)
+        self.assertTrue(boxes[0].disabled)
+        self.assertTrue(bulk.disabled)
+        draft = {'suggested_tasks':[self.item(False)], 'ready_to_save':True}
         card = build_plan(draft, page, self.uid, lambda: None, lambda _: None)
         button = next(c for c in controls(card) if isinstance(c, ft.TextButton) and c.content == 'Xác nhận lưu')
         button.on_click(None)
-        self.assertEqual(len(Storage.get_tasks(self.uid)), 1)
+        self.assertEqual(len(Storage.get_tasks(self.uid)), 2)
         button.on_click(None)
-        self.assertEqual(len(Storage.get_tasks(self.uid)), 1)
+        self.assertEqual(len(Storage.get_tasks(self.uid)), 2)
 
 
 class FolderFocusTests(unittest.TestCase):
@@ -286,18 +302,17 @@ class FolderFocusTests(unittest.TestCase):
             if isinstance(content,ft.Control):
                 yield from controls(content)
         root=build_tasks(page,user,nav)
-        folder=next(c for c in controls(root) if isinstance(c,ft.IconButton) and c.tooltip=='Mở thư mục công việc')
+        folder=next(c for c in controls(root) if isinstance(c,ft.IconButton) and c.tooltip=='Mở công việc')
         folder.on_click(None)
         self.assertEqual(visited[-1],('task_folder',{'task_id':self.task_id}))
         view=build_task_folder(page,user,nav,self.task_id)
         check=next(c for c in controls(view) if isinstance(c,ft.Checkbox))
         check.on_change(SimpleNamespace(control=SimpleNamespace(value=True)))
         self.assertEqual(self.focus.task(self.uid,self.task_id).subtask_progress,(1,2))
-        quick = next(c for c in controls(root) if isinstance(c,ft.TextField) and c.hint_text == 'Thêm thư mục công việc rồi nhấn Enter')
-        quick.value = 'Thư mục chưa có hạn'
-        quick.on_submit(None)
-        created = next(t for t in Storage.get_tasks(self.uid) if t.title == quick.value or t.title == 'Thư mục chưa có hạn')
-        self.assertIsNone(created.due_date)
+        add = next(c for c in controls(root) if isinstance(c,ft.OutlinedButton) and c.content == 'Thêm công việc')
+        add.on_click(None)
+        self.assertEqual(visited[-1],('task_edit',{}))
+        self.assertEqual(sum(isinstance(c,ft.TextField) for c in controls(root)),1)
 
 
 if __name__ == '__main__':

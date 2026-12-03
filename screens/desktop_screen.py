@@ -1,9 +1,10 @@
 """Quiet desktop workspace backed by the existing task services."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from dataclasses import replace
 import uuid
 
 import flet as ft
+from components.datetime_inputs import date_field, time_field
 from core.models import Task
 from core.services import TaskService, ProjectService
 
@@ -66,6 +67,7 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
 
     def refresh(update=True):
         tasks = TaskService.get_tasks(user.id)
+        all_tasks = list(tasks)
         from screens.task_folder_screen import build_focus_panel
         focus_area.controls = [build_focus_panel(page, user, navigate, refresh, compact=True)]
         q = state["query"].casefold()
@@ -90,7 +92,8 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
         priorities = {"high": 0, "medium": 1, "low": 2}
         key = (lambda task: (task.status == "done", priorities.get(task.priority, 1), task.due_date or "9999")) if state["sort"] == "priority" else (lambda task: (task.status == "done", task.due_date or "9999", task.due_time or '23:59', priorities.get(task.priority, 1), task.title.casefold()))
         tasks.sort(key=key)
-        count.value = f"{len(tasks)} thư mục"
+        count.value = f"{len(tasks)} công việc"
+        bulk.update_tasks(all_tasks,tasks)
         rows.controls.clear()
         for task in tasks:
             label = {"high": "Cao", "medium": "Vừa", "low": "Thấp"}.get(task.priority, task.priority)
@@ -98,7 +101,7 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
                 padding=ft.Padding.symmetric(vertical=3),
                 border=ft.Border(bottom=ft.BorderSide(1, c["line"])),
                 content=ft.Row([
-                    ft.IconButton(icon=ft.Icons.FOLDER_OUTLINED, tooltip="Mở thư mục công việc", on_click=lambda e, task=task: navigate('task_folder', task_id=task.id)),
+                    (bulk.checkbox(task) if bulk.selecting else ft.IconButton(icon=ft.Icons.CHECK_BOX_OUTLINED, tooltip="Mở công việc", on_click=lambda e, task=task: navigate('task_folder', task_id=task.id))),
                     ft.Container(expand=True, on_click=lambda e, task=task: navigate("task_folder", task_id=task.id),
                                  content=ft.Text(task.title + (f" · {task.subtask_progress[0]}/{task.subtask_progress[1]}" if task.subtasks else ""), color=c["muted"] if task.status == "done" else c["text"],
                                                  style=ft.TextStyle(decoration=ft.TextDecoration.LINE_THROUGH if task.status == "done" else None),
@@ -118,7 +121,7 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
             rows.controls.append(ft.Container(padding=ft.Padding.symmetric(vertical=48, horizontal=16), content=ft.Column([
                 ft.Text("Không có công việc phù hợp" if q else "Một khoảng trống cho việc tiếp theo", size=18, color=c["text"]),
                 ft.Text("Thử bộ lọc khác hoặc thêm công việc mới.", color=c["muted"]),
-                ft.TextButton("Thêm thư mục", on_click=lambda e: navigate("task_edit")),
+                ft.TextButton("Thêm công việc", on_click=lambda e: navigate("task_edit")),
             ], spacing=12)))
         if update:
             page.update()
@@ -148,55 +151,60 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
         state["filter"] = e.control.value
         refresh()
 
-    quick = ft.TextField(hint_text='Thêm thư mục công việc rồi nhấn Enter', text_size=14, expand=True, tooltip='Ctrl+K: thêm nhanh · Ctrl+N: mở trang thêm công việc')
-    def quick_add(_):
-        if not quick.value or not quick.value.strip():
-            return
-        if len(quick.value.strip()) > 500:
-            error.value, error.visible = 'Tên công việc tối đa 500 ký tự.', True
-            page.update()
-            return
-        try:
-            TaskService.save_task(Task(id=str(uuid.uuid4()), user_id=user.id, title=quick.value.strip()))
-            quick.value = ''
-            quick_button.disabled = True
-            error.value, error.visible = 'Đã thêm thư mục. Bấm tên thư mục để thêm các việc nhỏ.', True
-            refresh()
-        except Exception:
-            error.value, error.visible = 'Không lưu được. Nội dung vẫn được giữ để thử lại.', True
-            page.update()
-    quick_button = ft.OutlinedButton('Thêm nhanh', icon=ft.Icons.ADD, disabled=True, on_click=quick_add)
-    def quick_changed(e):
-        quick_button.disabled = not bool((e.control.value or '').strip())
-        page.update()
-    quick.on_change = quick_changed
-    quick.on_submit = quick_add
+    quick_button = ft.OutlinedButton('Thêm công việc', icon=ft.Icons.ADD,
+        on_click=lambda e:navigate('task_edit'))
     async def keyboard(e):
-        if e.ctrl and str(e.key).lower() == 'n':
+        if e.ctrl and str(e.key).lower() in ('n','k'):
             navigate('task_edit')
-        elif e.ctrl and str(e.key).lower() == 'k':
-            await quick.focus()
     page.on_keyboard_event = keyboard
 
     if register_refresh:
         register_refresh(refresh)
+    from components.bulk_toolbar import BulkToolbar
+    bulk = BulkToolbar(page,user,lambda:refresh())
     refresh(update=False)
     projects = ProjectService.get_projects(user.id)
-    return ft.ListView([
-        ft.Text("Công việc", size=30, weight=ft.FontWeight.W_600, color=c["text"]),
-        ft.Text("Mở một thư mục để xem các việc nhỏ, hoàn thành hoặc chọn mục tiêu tập trung.", size=14, color=c['muted']),
-        count,
-        focus_area,
-        ft.Row([
-            ft.FilledButton("Thêm thư mục", icon=ft.Icons.CREATE_NEW_FOLDER_OUTLINED,
-                            on_click=lambda e: navigate("task_edit"),
-                            style=ft.ButtonStyle(bgcolor=c['text'], color=c['bg'])),
-            ft.TextButton("Lịch", icon=ft.Icons.CALENDAR_TODAY_OUTLINED, on_click=lambda e: navigate("calendar")),
-            ft.TextButton("Dự án", icon=ft.Icons.FOLDER_SPECIAL_OUTLINED, on_click=lambda e: navigate("projects")),
-            ft.TextButton("Thùng rác", icon=ft.Icons.DELETE_OUTLINE, on_click=lambda e: navigate("trash")),
-            ft.TextButton("Làm mới", icon=ft.Icons.REFRESH, on_click=lambda e: refresh()),
-        ], spacing=8, run_spacing=8, wrap=True),
-        ft.Row([quick, quick_button], spacing=10),
+    body = ft.Container(expand=True)
+    current_view = {"route": "tasks"}
+
+    def switch_view(route, **kwargs):
+        if route not in ("tasks", "calendar", "projects", "trash"):
+            navigate(route, **kwargs)
+            return
+        from screens.workspace_screen import build_schedule, build_projects, build_trash
+        from core.access import access_for
+        from screens.upgrade_screen import build_locked
+        current_view["route"] = route
+        for key, button in view_buttons.items():
+            selected = key == route
+            button.style = ft.ButtonStyle(
+                bgcolor=c['text'] if selected else c['bg'],
+                color=c['bg'] if selected else c['text'],
+            )
+        from components.navigation_keys import search_shortcut
+        page.on_keyboard_event = search_shortcut(navigate,keyboard if route == "tasks" else None)
+        if route == "tasks":
+            bulk.refresh_projects()
+            task_body.controls[2].controls[0].options = [ft.DropdownOption('all','Mọi dự án')] + [ft.DropdownOption(p.id,p.name) for p in ProjectService.get_projects(user.id)]
+            if "project_id" in kwargs:
+                state["project"] = kwargs["project_id"]
+                task_body.controls[2].controls[0].value = state["project"]
+            refresh(update=False)
+            body.content = task_body
+        else:
+            builders = {"calendar": build_schedule, "projects": build_projects, "trash": build_trash}
+            content = (build_locked(page, user, navigate, "projects")
+                       if route == "projects" and not access_for(user.id).allows("projects")
+                       else builders[route](page, user, switch_view))
+            body.content = ft.Column([
+                ft.TextButton("Về công việc", icon=ft.Icons.ARROW_BACK,
+                              on_click=lambda e: switch_view("tasks")),
+                content,
+            ], expand=True)
+        page.update()
+
+    task_body = ft.ListView([
+        ft.Row([quick_button], spacing=10),
         ft.Row([
             ft.Dropdown(value=state['filter'], width=200, text_size=13, dense=True, border_color=c["line"], border_radius=6, on_select=select, options=[
                 ft.DropdownOption("active", "Đang thực hiện"), ft.DropdownOption("today", "Hôm nay"),
@@ -217,25 +225,105 @@ def build_tasks(page, user, navigate, register_refresh=None, project_id=None):
                 on_select=lambda e: change_option(e, "sort")),
         ], wrap=True),
         ft.Container(height=4),
-        ft.Row([ft.Container(width=48), ft.Text("Thư mục công việc", expand=True, size=12, color=c["muted"]),
+        ft.Row([ft.Container(width=48), ft.Text("Công việc", expand=True, size=12, color=c["muted"]),
                 ft.Text("Hạn", width=108, size=12, color=c["muted"]),
                 ft.Text("Ưu tiên", width=70, size=12, color=c["muted"]), ft.Container(width=48)], spacing=8),
         ft.Divider(height=1, color=c["line"]),
         rows,
         error,
     ], expand=True, spacing=12)
+    task_body.controls.insert(3,bulk)
+    view_buttons = {
+        route: ft.TextButton(label, icon=icon,
+            on_click=lambda e, route=route: switch_view(route),
+            style=ft.ButtonStyle(bgcolor=c['text'] if route == 'tasks' else c['bg'],
+                                 color=c['bg'] if route == 'tasks' else c['text']))
+        for route, label, icon in [
+            ('tasks', 'Công việc', ft.Icons.CHECK_BOX_OUTLINED),
+            ('calendar', 'Lịch', ft.Icons.CALENDAR_TODAY_OUTLINED),
+            ('projects', 'Dự án', ft.Icons.FOLDER_SPECIAL_OUTLINED),
+            ('trash', 'Thùng rác', ft.Icons.DELETE_OUTLINE),
+        ]
+    }
+    body.content = task_body
+    return ft.Column([
+        ft.Text("Công việc", size=30, weight=ft.FontWeight.W_600, color=c["text"]),
+        count,
+        focus_area,
+        ft.Row([
+            *view_buttons.values(),
+            ft.TextButton("Làm mới", icon=ft.Icons.REFRESH, on_click=lambda e: switch_view(current_view["route"])),
+        ], spacing=8, run_spacing=8, wrap=True),
+        body,
+    ], expand=True, spacing=12)
+
 
 
 def build_editor(page, user, navigate, task=None, register_guard=None):
     c = palette(page)
-    original = task or Task(id=str(uuid.uuid4()), user_id=user.id, title="", due_date=date.today().isoformat())
+    original = task or Task(id=str(uuid.uuid4()), user_id=user.id, title="")
     original_exists = any(item.id == original.id for item in TaskService.get_tasks(user.id))
     title = ft.TextField(label="Tên công việc", value=original.title, autofocus=True, text_size=14)
     description = ft.TextField(label="Mô tả", value=original.description, multiline=True, min_lines=4, max_lines=8, text_size=14)
-    due = ft.TextField(label="Hạn hoàn thành", hint_text="YYYY-MM-DD", value=original.due_date or "")
-    due_time = ft.TextField(label="Giờ", hint_text="HH:MM", value=original.due_time or "")
+    due = date_field(page, "Hạn hoàn thành", value=original.due_date or "")
+    due_time = time_field(page, "Giờ hạn", value=original.due_time or "")
+    from core.workspace import Workspace
+    from core.editor_schedule import editor_block_id, execution_times
+    saved_blocks = Workspace.blocks(user.id)
+    managed_id = editor_block_id(user.id, original.id)
+    original_slot = next((block for block in saved_blocks if block['id'] == managed_id), None)
+    other_slots = [block for block in saved_blocks if block.get('task_id') == original.id and block['id'] != managed_id]
+    schedule_enabled = ft.Switch(label='Lên lịch thực hiện', value=bool(original_slot))
+    schedule_hint = ft.Text(size=13, color=c['muted'])
+    execution_day = date_field(page, 'Ngày thực hiện', value=original_slot['start_at'][:10] if original_slot else '',
+        on_value_changed=lambda _: schedule_feedback())
+    execution_start = time_field(page, 'Giờ bắt đầu', value=original_slot['start_at'][11:16] if original_slot else '',
+        on_value_changed=lambda _: schedule_feedback())
+    execution_end = time_field(page, 'Giờ kết thúc', value=original_slot['end_at'][11:16] if original_slot else '',
+        on_value_changed=lambda _: schedule_feedback())
+    schedule_fields = ft.ResponsiveRow([
+        ft.Container(execution_day, col={'xs':12, 'md':6}),
+        ft.Container(execution_start, col={'xs':6, 'md':3}),
+        ft.Container(execution_end, col={'xs':6, 'md':3}),
+    ], visible=bool(schedule_enabled.value))
+    def execution_payload():
+        return {'enabled': bool(schedule_enabled.value), 'date': execution_day.value or '',
+                'start': execution_start.value or '', 'end': execution_end.value or ''}
+    initial_execution = execution_payload()
+    def execution_for_save():
+        payload = execution_payload()
+        if original_slot and payload == initial_execution:
+            return None  # Keep exact remote-edited times, including overnight/seconds.
+        return payload if payload['enabled'] or original_slot else None
+    def schedule_feedback(show_errors=False, update=True):
+        schedule_fields.visible = bool(schedule_enabled.value)
+        missing = []
+        for field, label in [(execution_day,'ngày thực hiện'), (execution_start,'giờ bắt đầu'), (execution_end,'giờ kết thúc')]:
+            absent = schedule_enabled.value and not (field.value or '').strip()
+            field.error_text = 'Hãy chọn ' + label if absent and show_errors else None
+            if absent: missing.append(label)
+        if not schedule_enabled.value:
+            schedule_hint.value = ('Tắt lịch sẽ bỏ khung giờ này, giữ nguyên công việc.' if original_slot else
+                'Chưa xếp lịch Google Calendar.')
+        elif missing:
+            schedule_hint.value = 'Để đưa lên lịch, còn thiếu: ' + ', '.join(missing) + '.'
+        elif original_slot and execution_for_save() is None:
+            schedule_hint.value = 'Giữ nguyên lịch hiện có: ' + original_slot['start_at'].replace('T', ' ') + ' → ' + original_slot['end_at'].replace('T', ' ')
+        elif status.value in ('done', 'cancelled'):
+            schedule_hint.value = 'Công việc đã hoàn thành hoặc đã hủy sẽ không hiển thị trên Google Calendar.'
+        else:
+            try:
+                execution_times(execution_payload())
+                schedule_hint.value = 'Đã đủ thông tin xếp lịch.'
+            except ValueError as exc:
+                schedule_hint.value = str(exc)
+                if show_errors:
+                    execution_end.error_text = str(exc)
+        if update: page.update()
+    schedule_enabled.on_change = lambda _: schedule_feedback()
     priority = ft.Dropdown(label="Ưu tiên", width=375, value=original.priority, options=[ft.DropdownOption(k, v) for k, v in [("low", "Thấp"), ("medium", "Vừa"), ("high", "Cao")]])
     status = ft.Dropdown(label="Trạng thái", width=375, value=original.status, options=[ft.DropdownOption(k, v) for k, v in [("todo", "Chưa làm"), ("in_progress", "Đang làm"), ("done", "Hoàn thành"), ("cancelled", "Đã hủy")]])
+    status.on_select = lambda _: schedule_feedback()
     projects = ProjectService.get_projects(user.id)
     project_options = [ft.DropdownOption("", "Không thuộc dự án")]
     project_options.extend(ft.DropdownOption(project.id, project.name) for project in projects)
@@ -311,12 +399,13 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
                 ft.Column([
                     *([ft.Text("Lịch thực hiện: " + str(item.get('start_at')) + " → " + str(item.get('end_at') or 'theo thời lượng'), size=12, color=c['muted'])] if item.get('start_at') else []),
                     ft.TextField(value=item.get("title", ""), label="Việc nhỏ", on_change=lambda e, item=item: edit(e, item), text_size=13),
+                    ft.TextField(value=str(item.get("estimated_minutes") or ""), label="Phút dự kiến",
+                                 on_change=lambda e, item=item: number(e, item), text_size=12),
                     ft.Row([
-                        ft.TextField(value=str(item.get("estimated_minutes") or ""), label="Phút dự kiến", expand=True, on_change=lambda e, item=item: number(e, item), text_size=12),
-                        ft.TextField(value=item.get("due_date") or "", label="Hạn riêng", hint_text="YYYY-MM-DD", expand=True,
-                                     on_change=lambda e, item=item: edit(e, item, 'due_date'), text_size=12),
-                        ft.TextField(value=item.get("due_time") or "", label="Giờ hạn", hint_text="HH:MM", width=115,
-                                     on_change=lambda e, item=item: edit(e, item, 'due_time'), text_size=12),
+                        date_field(page, "Hạn riêng", value=item.get("due_date") or "", expand=True,
+                                     on_value_changed=lambda value, item=item: item.update(due_date=value or None), text_size=12),
+                        time_field(page, "Giờ hạn riêng", value=item.get("due_time") or "", width=170,
+                                     on_value_changed=lambda value, item=item: item.update(due_time=value or None), text_size=12),
                     ]),
                 ], expand=True, spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
                 ft.IconButton(icon=ft.Icons.ARROW_UPWARD, tooltip="Ưu tiên trước", disabled=index == 0,
@@ -340,7 +429,8 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
 
     def draft():
         import json
-        return json.dumps([control.value for control in (title, description, due, due_time, priority, status, project, category, minutes, reminder, tags, repeat, notes)] + [subtask_data], ensure_ascii=False, sort_keys=True)
+        return json.dumps([control.value for control in (title, description, due, due_time, priority, status, project, category, minutes, reminder, tags, repeat, notes)] + [subtask_data, execution_payload()], ensure_ascii=False, sort_keys=True)
+    schedule_feedback(update=False)
     initial_draft = draft()
     def guard(continue_navigation):
         if draft() == initial_draft:
@@ -361,7 +451,15 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
         register_guard(guard)
 
     def save(_):
+        title.error_text = 'Hãy nhập tên công việc.' if not (title.value or '').strip() else None
+        schedule_feedback(show_errors=True, update=False)
+        due.error_text = 'Hãy chọn ngày hạn hoàn thành.' if due_time.value and not due.value else None
+        due_time.error_text = 'Nhắc việc cần chọn giờ hạn.' if int(reminder.value or '0') > 0 and not due_time.value else None
+        if int(reminder.value or '0') > 0 and not due.value:
+            due.error_text = 'Nhắc việc cần chọn ngày hạn.'
         try:
+            if execution_for_save() is not None:
+                execution_times(execution_for_save())
             if not title.value.strip():
                 raise ValueError("Hãy nhập tên công việc.")
             estimated = int(minutes.value.strip())
@@ -376,7 +474,7 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
             if int(reminder.value or "0") > 0 and (not due.value.strip() or not due_time.value.strip()):
                 raise ValueError("Nhắc việc cần đủ ngày và giờ hoàn thành.")
         except ValueError as exc:
-            error.value = str(exc) if str(exc).startswith(("Hãy", "Thời", "Nhắc")) else "Kiểm tra thời lượng, ngày YYYY-MM-DD và giờ HH:MM."
+            error.value = str(exc) if str(exc).startswith(("Hãy", "Thời", "Nhắc", "Giờ", "Ngày", "Lựa")) else "Kiểm tra thời lượng, ngày YYYY-MM-DD và giờ HH:MM."
             page.update()
             return
         updated = replace(original, title=title.value.strip(), description=description.value or "",
@@ -393,13 +491,21 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
         elif status.value != "done":
             updated.completed_at = None
         try:
-            TaskService.save_task(updated, expected_revision=original.updated_at if original_exists else None)
+            TaskService.save_task(updated, expected_revision=original.updated_at if original_exists else None,
+                execution=execution_for_save())
         except Exception as exc:
             error.value = str(exc) if isinstance(exc, ValueError) else "Không lưu được công việc. Vui lòng thử lại."
+            if isinstance(exc, ValueError) and schedule_enabled.value:
+                if 'trùng' in str(exc): execution_start.error_text = str(exc)
+                elif 'vượt hạn' in str(exc): execution_end.error_text = str(exc)
             page.update()
             return
         if register_guard:
             register_guard(None)
+        if schedule_enabled.value and hasattr(page, 'overlay'):
+            notice = ft.SnackBar(content=ft.Text('Đã lưu công việc và lịch thực hiện.'))
+            page.overlay.append(notice)
+            notice.open = True
         navigate("tasks")
 
     async def keyboard(e):
@@ -407,18 +513,25 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
             save(None)
     page.on_keyboard_event = keyboard
 
+    schedule_enabled.tooltip = 'Liên kết Google trong Tài khoản để xem lịch trên điện thoại.'
+    due.tooltip = 'Hạn hoàn thành, khác với giờ thực hiện.'
+    reminder.tooltip = 'Bật Nhắc nền trong Cài đặt để nhận nhắc khi đóng app.'
+    subtask_view.tooltip = 'Kéo để sắp xếp. Việc nhỏ dùng hạn chung nếu không đặt riêng.'
     editor = ft.Column([
         ft.Row([ft.TextButton("Công việc", icon=ft.Icons.ARROW_BACK, on_click=lambda e: navigate("tasks"))]),
         ft.Text("Sửa công việc" if task else "Thêm công việc", size=30, color=c["text"], weight=ft.FontWeight.W_600),
-        ft.Container(height=12), title, description,
+        ft.Container(height=12), title,
+        ft.Text('Lịch thực hiện', size=18, weight=ft.FontWeight.W_600),
+        schedule_enabled, schedule_fields, schedule_hint,
+        *([ft.Text(f'Công việc đang có {len(other_slots)} khung giờ khác. Sửa các khung giờ đó trong Lịch làm việc.', size=12, color=c['muted'])] if other_slots else []),
+        ft.Text('Hạn hoàn thành · tùy chọn', size=18, weight=ft.FontWeight.W_600),
+        ft.ResponsiveRow([ft.Container(due, col=7), ft.Container(due_time, col=5)]),
+        description,
         ft.Text("Việc nhỏ · theo thứ tự ưu tiên", size=18, weight=ft.FontWeight.W_600),
-        ft.Text("Kéo tay nắm hoặc dùng mũi tên để đổi thứ tự. Để trống hạn riêng để dùng hạn công việc cha. Hoàn thành hết các bước sẽ tự hoàn thành công việc.", size=12, color=c['muted']),
         subtask_view, ft.Row([new_subtask, ft.IconButton(icon=ft.Icons.ADD, tooltip="Thêm việc con", on_click=add_subtask)]),
-        ft.ResponsiveRow([ft.Container(due, col=8), ft.Container(due_time, col=4)]),
         ft.ResponsiveRow([ft.Container(ft.Column([priority], horizontal_alignment=ft.CrossAxisAlignment.STRETCH), col=6), ft.Container(ft.Column([status], horizontal_alignment=ft.CrossAxisAlignment.STRETCH), col=6)]),
         ft.ResponsiveRow([ft.Container(project, col=6), ft.Container(category, col=6)]),
         ft.ResponsiveRow([ft.Container(minutes, col=6), ft.Container(reminder, col=6)]),
-        ft.Text("Bật nhắc nền trong Cài đặt để nhận nhắc việc sau khi đóng cửa sổ.", size=12, color=c["muted"]),
         tags,
         repeat,
         notes, error,
@@ -432,47 +545,5 @@ def build_editor(page, user, navigate, task=None, register_guard=None):
 
 
 def build_report(page, user, navigate):
-    c = palette(page)
-    content = ft.Column(spacing=22)
-
-    def render(days, update=True):
-        from core.access import access_for
-        if days > 7 and not access_for(user.id).allows("advanced_reports"):
-            navigate("plans")
-            return
-        tasks = TaskService.get_tasks(user.id)
-        today = date.today()
-        start = today - timedelta(days=days - 1)
-        completed = [task for task in tasks if task.status == "done" and task.completed_at and start.isoformat() <= task.completed_at[:10] <= today.isoformat()]
-        overdue = sum(task.is_overdue for task in tasks)
-        due_tasks = [task for task in tasks if task.due_date and start.isoformat() <= task.due_date <= today.isoformat()]
-        on_time_done = sum(task.status == "done" for task in due_tasks)
-        rate = round(on_time_done / len(due_tasks) * 100) if due_tasks else 0
-        content.controls = [
-            ft.Text(f"{start.strftime('%d/%m')} — {today.strftime('%d/%m/%Y')}", color=c["muted"]),
-            ft.Text(f"{len(completed)} công việc hoàn thành trong kỳ · {overdue} việc đang quá hạn", size=18, color=c["text"]),
-            ft.Text(f"Hoàn thành {rate}% công việc có hạn trong kỳ ({on_time_done}/{len(due_tasks)}).", color=c["muted"]),
-            ft.Divider(color=c["line"]),
-            ft.Text("Số công việc hoàn thành theo ngày", size=18, color=c["text"]),
-        ]
-        counts = {start + timedelta(days=i): 0 for i in range(days)}
-        for task in completed:
-            counts[date.fromisoformat(task.completed_at[:10])] += 1
-        maximum = max(counts.values(), default=0) or 1
-        for day, amount in counts.items():
-            content.controls.append(ft.Row([
-                ft.Text(day.strftime("%d/%m"), width=50, size=12, color=c["muted"]),
-                ft.ProgressBar(value=amount / maximum, expand=True, color=c["text"], bgcolor=c["line"], height=8),
-                ft.Text(str(amount), width=30, color=c["muted"]),
-            ], spacing=16))
-        if update:
-            page.update()
-
-    period = ft.Dropdown(value="7", width=170, on_select=lambda e: render(int(e.control.value)), options=[
-        ft.DropdownOption("1", "Hôm nay"), ft.DropdownOption("7", "7 ngày qua"), ft.DropdownOption("30", "30 ngày qua")])
-    render(7, update=False)
-    return ft.Column([
-        ft.Row([ft.Text("Báo cáo", size=30, weight=ft.FontWeight.W_600, color=c["text"], expand=True), period]),
-        ft.Text("Tiến độ công việc của bạn", color=c["muted"]),
-        ft.Container(height=12), content,
-    ], spacing=16, scroll=ft.ScrollMode.AUTO, expand=True)
+    from screens.report_screen import build_report as build_report_view
+    return build_report_view(page, user, navigate)

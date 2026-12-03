@@ -280,6 +280,7 @@ class ScheduleBlockModel(Base):
     start_at: Mapped[str] = mapped_column(Unicode(50), index=True)
     end_at: Mapped[str] = mapped_column(Unicode(50))
     source: Mapped[str] = mapped_column(Unicode(30), default="manual")
+    updated_at: Mapped[str] = mapped_column(Unicode(50), default=lambda: datetime.now().astimezone().isoformat())
 
 
 class TaskTrashModel(Base):
@@ -292,3 +293,10 @@ class TaskTrashModel(Base):
 
 # Initialize schema; new local workspace tables are additive.
 Base.metadata.create_all(bind=engine)
+
+# Additive desktop migration. Empty timestamps on legacy rows mean unknown,
+# never "modified now", so a migration cannot win a calendar conflict.
+from sqlalchemy import inspect, text
+if 'updated_at' not in {column['name'] for column in inspect(engine).get_columns('schedule_blocks')}:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE schedule_blocks ADD COLUMN updated_at VARCHAR(50) DEFAULT '' NOT NULL"))

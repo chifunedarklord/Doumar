@@ -6,7 +6,7 @@ from core.cloud import CloudClient, CloudError, session_for
 
 
 def build_sync_panel(page, user, on_download=None):
-    from core.sync import synchronize, status
+    from core.sync import synchronize_with_calendar, status
     saved = status(user.id)
     connected = bool(session_for(user.id))
     persisted = bool(session_for(user.id).get('persistent'))
@@ -23,7 +23,7 @@ def build_sync_panel(page, user, on_download=None):
         message.value = 'Đang đồng bộ…'
         page.update()
         try:
-            result = await asyncio.to_thread(synchronize, user.id, choice)
+            result = await asyncio.to_thread(synchronize_with_calendar, user.id, choice)
             message.value = result['message']
             choices.visible = result['state'] == 'conflict'
             if result['state'] in ('downloaded', 'merged') and on_download:
@@ -62,9 +62,9 @@ def build_sync_panel(page, user, on_download=None):
     button = ft.OutlinedButton('Đồng bộ ngay', icon=ft.Icons.SYNC, on_click=run, disabled=not connected)
     return ft.Column([
         ft.Text('Đồng bộ tài khoản', size=20, weight=ft.FontWeight.W_600),
-        ft.Text('Tự đồng bộ mỗi phút khi đang mở trang công việc, lịch hoặc báo cáo.' if connected else
-                'Chưa kết nối máy chủ.' if not CloudClient().configured else 'Hãy đăng xuất và đăng nhập lại để kết nối máy chủ.', size=13, color='#666666'),
-        ft.Text('Chưa lưu được phiên đăng nhập trong kho khóa hệ điều hành. Đồng bộ sẽ dừng khi đóng cửa sổ.' if connected and not persisted else 'Phiên đăng nhập được giữ trong kho khóa hệ điều hành để tiếp tục đồng bộ khi đóng cửa sổ.' if connected else '', size=13, color='#666666', visible=connected),
+        ft.Text('Tự đồng bộ mỗi phút.' if connected else
+                'Chưa kết nối máy chủ.' if not CloudClient().configured else 'Đăng nhập lại để kết nối.', size=13, color='#666666'),
+        ft.Text('Phiên chưa được lưu. Cần đăng nhập lại khi mở app.', size=13, color='#666666', visible=connected and not persisted),
         message, ft.Row([button]), choices,
     ], spacing=12)
 
@@ -98,8 +98,8 @@ def build_reminder_settings(page, user):
     async def test(_):
         from core.reminders import send_notification
         sent = await asyncio.to_thread(send_notification, 'TaskFlow', 'Thông báo nhắc việc đang hoạt động.')
-        message.value = 'Đã gửi thông báo thử. Kiểm tra trung tâm thông báo của hệ điều hành.' if sent else 'Chưa gửi được. Kiểm tra quyền thông báo và dịch vụ thông báo của hệ điều hành.'
+        message.value = 'Đã gửi thông báo thử.' if sent else 'Chưa gửi được. Kiểm tra quyền thông báo và dịch vụ thông báo của hệ điều hành.'
         page.update()
     return ft.Column([ft.Text('Nhắc việc', size=20, weight=ft.FontWeight.W_600), enabled, background, startup,
-        ft.Text('Sau khi máy bật lại, app nhắc bù lịch trong 24 giờ gần nhất. Máy tắt hoặc đang ngủ không thể phát thông báo. Đăng xuất sẽ dừng nhắc cho tài khoản đó.', size=13, color='#666666'),
+        ft.Text('Nhắc bù trong 24 giờ. Máy tắt hoặc ngủ sẽ không phát thông báo.', size=13, color='#666666'),
         ft.Row([ft.OutlinedButton('Lưu nhắc việc', on_click=save), ft.TextButton('Gửi thông báo thử', on_click=test)], wrap=True), message], spacing=12)

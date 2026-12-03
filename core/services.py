@@ -148,6 +148,21 @@ class AuthService:
         return None
 
     @classmethod
+    def restore_current_user(cls) -> Optional[User]:
+        """Restore credentials and rebuild access cache before routing the app."""
+        user = cls.get_current_user()
+        if user is None:
+            return None
+        from core.cloud import CloudClient, restore_session
+        if CloudClient().configured:
+            if not restore_session(user.id):
+                # A cached user record is not an authenticated server session.
+                return None
+            from core.access import access_for
+            access_for(user.id, refresh=True)
+        return user
+
+    @classmethod
     def change_password(cls, user, old_password, new_password, confirm_password) -> tuple:
         if user.password_hash == 'remote-account':
             from core.cloud import CloudClient, CloudError
@@ -209,7 +224,7 @@ class TaskService:
         return sorted(tasks, key=sort_key)
 
     @staticmethod
-    def save_task(task: Task, expected_revision=None):
+    def save_task(task: Task, expected_revision=None, execution=None, block_if_focused=False):
         previous_task = next((item for item in Storage.get_tasks(task.user_id) if item.id == task.id), None)
         if task.is_recurring:
             existing = next((item for item in Storage.get_tasks(task.user_id) if item.id == task.id), None)
@@ -248,7 +263,8 @@ class TaskService:
         except Exception:
             logger.exception("AdaptivePriorityEngine failed for task %s", task.id)
 
-        is_new = Storage.save_task(task, expected_revision=expected_revision)
+        guard = {'block_if_focused': True} if block_if_focused else {}
+        is_new = Storage.save_task(task, expected_revision=expected_revision, execution=execution, **guard)
         if task.status == 'done' and (previous_task is None or previous_task.status != 'done'):
             try:
                 BehaviorService.log(task.user_id, 'task_complete', {
@@ -290,14 +306,15 @@ class TaskService:
             pass
 
     @staticmethod
-    def delete_task(task_id: str, user_id: str = None):
+    def delete_task(task_id: str, user_id: str = None, expected_revision=None, block_if_focused=False):
         from core.workspace import Workspace
         if not user_id:
             user = AuthService.get_current_user()
             user_id = user.id if user else None
         if not user_id:
             raise ValueError("Hãy đăng nhập trước khi xóa công việc.")
-        Workspace.trash_task(user_id, task_id)
+        guard = {'block_if_focused': True} if block_if_focused else {}
+        Workspace.trash_task(user_id, task_id, expected_revision=expected_revision, **guard)
         if user_id:
             try:
                 AnalyticsService.invalidate_cache(user_id)

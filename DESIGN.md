@@ -6,7 +6,7 @@ The user's reference is Notion: quiet neutral surfaces, compact task rows, subtl
 
 - Native resizable window: initial 1280 × 820, minimum 1040 × 600.
 - Sidebar: 190; main horizontal inset: 24; main vertical inset: 30.
-- Primary destinations: Công việc, Lịch làm việc, Chat AI, Báo cáo. Settings and account sit at the bottom.
+- Primary destinations: Tìm kiếm, Trang chủ, Chat AI, Báo cáo. Lịch is a local content tab within Trang chủ, alongside Công việc, Dự án and Thùng rác. Settings and account sit at the bottom.
 - Projects are secondary links within tasks.
 - Chat AI is a separate page; its reading/composer area is centered and bounded to 960 px. Keep conversation state across navigation.
 - Editing uses a separate page and preserves model properties not exposed by the form.
@@ -19,7 +19,7 @@ Page title: 28–30 / semibold; body: 17; navigation/buttons: 16; metadata: 14�
 
 ## Behavior
 
-Tasks support search, active/today/all/completed filters, completion, editing and confirmed deletion. Reports use real task completion dates and due dates, with 1/7/30 day periods. The rate is explicitly the fraction of tasks due in the period whose status is completed. Daily bars use a shared scale within the selected period.
+Tasks support search, active/today/all/completed filters, completion, editing and confirmed deletion. Reports use real task completion dates, deadline timestamps and ended work sessions with 1/7/30 day periods (30 days requires advanced_reports). Current status, priorities and project progress are explicitly labelled snapshots; daily completion/focus and deadline cohorts use the selected period. On-time means a stored completed_at no later than the task deadline. Sessions spanning days are apportioned by recorded duration; running sessions are excluded. Empty deadline cohorts display an em dash. Metrics reflow into three columns at the narrower desktop size; charts have direct labels, hover values and a daily data table. Reports follow the user's profile timezone, interpreting legacy naive completion/session timestamps in the machine timezone.
 
 Health and behavioral intelligence remain in services; primary task, editor and report screens do not expose those measurements. System appearance changes must preserve unsaved text.
 
@@ -30,3 +30,10 @@ The local demo uses a persistent “DEMO · Không thu tiền” notice and sepa
 ## Validation status
 
 Native Linux screenshots reviewed at 1280 × 820 and 1040 × 600, including the actual Chat AI page with selected/unselected checkboxes, task list, login and registration. Windows visual verification remains outstanding. Automated coverage includes payment demo isolation, entitlement activation/idempotency, duplicate suggestions and retry after save failures.
+
+
+## Workflows — phase 1
+
+Task is always labelled Công việc, its children Việc nhỏ, project Dự án. Persisted IDs and task_folder routes stay compatible. Global search is account-scoped, matches titles/descriptions/notes/project descriptions, supports accent-insensitive Vietnamese and opens a selected child by stable ID. Ctrl+F uses the normal navigation guard; Esc leaves search. Search cancels obsolete results on input changes and unmount.
+
+Chọn nhiều retains selected IDs and revision stamps across filters; shows hidden selection count. Hoàn thành, Chuyển dự án and Thùng rác run via existing services with per-record outcomes. Trash has confirmation and is recoverable. Failed records remain selected. A task being focused cannot be completed/trashed in bulk; guarded mutations share the focus account transaction lock. Retained task-tab controls reset mount state and keep results of authorized commands finishing while unmounted. No new cards or long default help text are introduced.

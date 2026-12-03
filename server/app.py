@@ -95,10 +95,19 @@ class Application:
             elif method == 'POST' and path == '/v1/webhooks/payos':
                 from server.payments import verified_payos_event
                 result = self.payos_event(verified_payos_event(raw))
+            elif method == 'GET' and path == '/v1/webhooks/vnpay':
+                from server.vnpay import parse_callback
+                result = self.vnpay_event(parse_callback(environ.get('QUERY_STRING', '')))
             elif method == 'GET' and path == '/v1/google/callback':
                 from urllib.parse import parse_qs
+                from server.google_calendar import GoogleError
                 params = parse_qs(environ.get('QUERY_STRING', ''))
-                result = self.google.callback(params.get('state', [''])[0], params.get('code', [''])[0])
+                try:
+                    result = self.google.callback(params.get('state', [''])[0], params.get('code', [''])[0],
+                        denied=bool(params.get('error')))
+                except GoogleError as exc:
+                    log.warning('Google Calendar authorization did not complete: %s', exc)
+                    raise APIError(400, str(exc)) from exc
             elif method == 'GET' and path in ('/v1/auth/social/google/callback', '/v1/auth/social/facebook/callback'):
                 from urllib.parse import parse_qs
                 params = parse_qs(environ.get('QUERY_STRING', ''))
@@ -188,13 +197,15 @@ class Application:
                     return self.google.status(uid)
                 if method == 'POST' and path == '/v1/google/connect':
                     return self.google.start(uid)
+                if method == 'POST' and path == '/v1/google/identify':
+                    return self.google.start(uid, refresh_identity=True)
                 if method == 'POST' and path == '/v1/google/disconnect':
                     return self.google.disconnect(uid)
                 if method == 'POST' and path == '/v1/google/sync':
                     self.throttle('google-sync:' + uid, 4, 60)
                     return self.google.sync(uid)
                 if method == 'POST' and path == '/v1/google/resolve':
-                    return self.google.resolve(uid, str(data.get('local_id', '')), data.get('choice'))
+                    return self.google.resolve(uid, str(data.get('local_id', '')), data.get('choice'), expected_version=data.get('expected_version'))
             except GoogleError as exc:
                 raise APIError(503, str(exc)) from exc
         if method == 'GET' and path == '/v1/account':
@@ -227,7 +238,9 @@ class Application:
                     with self.store.connect() as db:
                         row = db.execute('SELECT * FROM orders WHERE id=?', (row['id'],)).fetchone()
                 except Exception as exc:
-                    raise APIError(503, 'Chưa kiểm tra được với cổng thanh toán. Đơn và dữ liệu vẫn được giữ; hãy thử lại.') from exc
+                    from server.vnpay import VnpayUnavailable
+                    message = str(exc) if isinstance(exc, VnpayUnavailable) else 'Chưa kiểm tra được với cổng thanh toán. Đơn và dữ liệu vẫn được giữ; hãy thử lại.'
+                    raise APIError(503, message) from exc
             return self.order_public(row)
         if method == 'GET' and path == '/v1/ai/usage':
             return self.usage(uid)
@@ -392,7 +405,7 @@ class Application:
 
     def checkout(self, uid, data):
         self.throttle('checkout:' + uid, 10, 60)
-        if data.get('payment_method') not in ('visa', 'bank_qr') or not isinstance(data.get('request_id'), str) or not 1 <= len(data['request_id']) <= 100:
+        if data.get('payment_method') not in ('visa', 'bank_qr', 'vnpay') or not isinstance(data.get('request_id'), str) or not 1 <= len(data['request_id']) <= 100:
             raise APIError(400, 'Phương thức hoặc mã yêu cầu không hợp lệ.')
         quote(data.get('plan'), data.get('cycle'))
         from server.payments import configured
@@ -407,7 +420,10 @@ class Application:
             if row and row['details']:
                 return self.order_public(row)
             if not row:
-                pending = db.execute("SELECT 1 FROM orders WHERE account=? AND status='pending'", (uid,)).fetchone()
+                # VNPay is locked to Sandbox: independent demo attempts may
+                # coexist. Keep prior orders payable/verifiable in history.
+                pending = db.execute("SELECT 1 FROM orders WHERE account=? AND status='pending' AND (? != 'vnpay' OR method != 'vnpay')",
+                                     (uid, data['payment_method'])).fetchone()
                 if pending:
                     raise APIError(409, 'Bạn có một đơn đang chờ. Mở Lịch sử giao dịch để hoàn tất hoặc kiểm tra đơn đó trước.')
                 # Reserve the introduction while an order is pending; simultaneous
@@ -438,6 +454,12 @@ class Application:
             if row['status'] != 'pending':
                 raise APIError(409, 'Đơn hàng không còn chờ thanh toán.')
             current = db.execute('SELECT * FROM entitlements WHERE account=?', (row['account'],)).fetchone()
+            if (row['method'] == 'vnpay' and row['plan'] == 'plus' and current
+                    and current['plan'] == 'pro' and current['expires'] > time.time()):
+                # Independent Sandbox attempts can settle out of order. Record
+                # the lower-tier demo payment without replacing active Pro.
+                db.execute("UPDATE orders SET status='paid' WHERE id=?", (order_id,))
+                return {'received': True}
             if current and current['expires'] > time.time() and current['plan'] != row['plan']:
                 # Upgrade replaces the plan from now; no downgrade checkout while
                 # a higher plan is active (guarded at checkout below).
@@ -451,6 +473,29 @@ class Application:
             db.execute("UPDATE orders SET status='paid' WHERE id=?", (order_id,))
             db.upsert('entitlements', ('account',), {'account': row['account'], 'plan': row['plan'], 'expires': expires})
         return {'received': True}
+
+    def vnpay_event(self, data):
+        from server.vnpay import verify
+        if not verify(data):
+            return {'RspCode': '97', 'Message': 'Invalid signature'}
+        if (data.get('vnp_Command') or not data.get('vnp_ResponseCode')
+                or not data.get('vnp_TransactionStatus') or not data.get('vnp_TransactionNo')):
+            return {'RspCode': '99', 'Message': 'Invalid notification'}
+        with self.store.connect() as db:
+            row = db.execute("SELECT * FROM orders WHERE provider=? AND method='vnpay'", (data.get('vnp_TxnRef'),)).fetchone()
+        if not row:
+            return {'RspCode': '01', 'Message': 'Order not found'}
+        if not str(data.get('vnp_Amount', '')).isdigit() or int(data['vnp_Amount']) != row['amount'] * 100:
+            return {'RspCode': '04', 'Message': 'Invalid amount'}
+        if row['status'] != 'pending':
+            return {'RspCode': '02', 'Message': 'Order already confirmed'}
+        if data.get('vnp_ResponseCode') == '00' and data.get('vnp_TransactionStatus') == '00':
+            self.settle(row['id'], row['provider'], row['amount'], 'VND')
+        else:
+            state = 'cancelled' if data.get('vnp_ResponseCode') == '24' else 'failed'
+            with self.store.connect() as db:
+                db.execute("UPDATE orders SET status=? WHERE id=? AND status='pending'", (state, row['id']))
+        return {'RspCode': '00', 'Message': 'Confirm Success'}
 
     def stripe_event(self, event):
         if event.get('type') in ('checkout.session.completed', 'checkout.session.async_payment_succeeded'):
@@ -496,7 +541,18 @@ def application(environ, start_response):
 
 
 if __name__ == '__main__':
-    from wsgiref.simple_server import make_server
-    with make_server('127.0.0.1', int(os.getenv('PORT', '8787')), application) as server:
+    from wsgiref.simple_server import make_server, WSGIRequestHandler
+    class DemoRequestHandler(WSGIRequestHandler):
+        def log_request(self, code='-', size='-'):
+            # OAuth callback query strings contain one-time credentials.
+            self.log_message('"%s %s" %s %s', self.command, self.path.split('?', 1)[0], code, size)
+    with make_server('127.0.0.1', int(os.getenv('PORT', '8787')), application, handler_class=DemoRequestHandler) as server:
+        _application = Application()
+        from server.calendar_worker import CalendarWorker
+        worker = CalendarWorker(_application)
+        worker.start()
         print('TaskFlow API: http://127.0.0.1:' + str(server.server_port))
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            worker.close()

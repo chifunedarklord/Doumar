@@ -17,9 +17,9 @@ _STEPS = [
         "question": "Phong cách làm việc của bạn?",
         "icon": "🧠",
         "options": [
-            {"label": "Tập trung sâu", "value": "maker",    "desc": "Thích làm 1 việc liên tục 2-4 tiếng"},
-            {"label": "Linh hoạt",     "value": "balanced", "desc": "Xen kẽ nhiều loại việc, chuyển đổi dễ"},
-            {"label": "Quản lý",       "value": "manager",  "desc": "Nhiều cuộc họp, task ngắn, multitask"},
+            {"label": "Tập trung sâu", "value": "maker",    "desc": "Một việc trong 2–4 giờ"},
+            {"label": "Linh hoạt",     "value": "balanced", "desc": "Xen kẽ nhiều việc"},
+            {"label": "Quản lý",       "value": "manager",  "desc": "Cuộc họp và việc ngắn"},
         ],
     },
     {
@@ -48,9 +48,9 @@ _STEPS = [
         "question": "Mức chịu áp lực của bạn?",
         "icon": "💪",
         "options": [
-            {"label": "Thấp",    "value": "low",    "desc": "Dễ bị stress, cần môi trường nhẹ nhàng"},
+            {"label": "Thấp",    "value": "low",    "desc": "Cần nhịp làm việc nhẹ"},
             {"label": "Trung bình", "value": "medium", "desc": "Chịu được áp lực vừa phải"},
-            {"label": "Cao",     "value": "high",   "desc": "Làm tốt nhất dưới deadline"},
+            {"label": "Cao",     "value": "high",   "desc": "Làm tốt khi có hạn rõ ràng"},
         ],
     },
     {

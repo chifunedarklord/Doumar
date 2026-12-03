@@ -17,7 +17,7 @@ def build_auth_screen(page, on_login_success):
     launcher = ft.UrlLauncher()
     page.services.append(launcher)
     heading = ft.Text('Chào mừng trở lại', size=27, weight=ft.FontWeight.W_600, color=INK)
-    subtitle = ft.Text('Tiếp tục với lịch học và công việc của bạn.', size=16, color=MUTED)
+    subtitle = ft.Text('', size=16, color=MUTED, visible=False)
     message = ft.Text('', size=16, color=INK, selectable=True, visible=False)
     footnote = ft.Text('Tài khoản chỉ lưu trên máy này.' if not client.configured else 'Đăng nhập mạng xã hội sẽ tạo tài khoản nếu bạn chưa có.',
         size=14, color=MUTED, text_align=ft.TextAlign.CENTER)
@@ -47,7 +47,8 @@ def build_auth_screen(page, on_login_success):
             return
         state['mode'] = value
         regular = value in ('login', 'register')
-        footnote.visible = regular
+        footnote.visible = regular and not client.configured
+        subtitle.visible = not regular
         tabs.visible = social.visible = divider.visible = regular
         username.visible = regular
         email.visible = value in ('register', 'forgot')
@@ -217,5 +218,5 @@ def build_auth_screen(page, on_login_success):
         social, divider, ft.Column(fields, spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
         forgot_row,
         message, submit, cancel, have_code, back,
-        footnote,
+        *([footnote] if not client.configured else []),
     ], spacing=12, tight=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)

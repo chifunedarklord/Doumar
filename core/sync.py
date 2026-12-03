@@ -112,3 +112,40 @@ def synchronize(user_id, choice=None, can_download=None):
         raise
     finally:
         lock.release()
+
+
+def synchronize_with_calendar(user_id, choice=None, can_download=None):
+    """Report account and Calendar synchronization separately, never imply a remote write."""
+    result = dict(synchronize(user_id, choice=choice, can_download=can_download))
+    if result['state'] not in ('uploaded', 'downloaded', 'merged', 'synced'):
+        return result
+    try:
+        client = CloudClient(user_id)
+        connection = client.request('GET', '/v1/google/status')
+        if not connection.get('connected'):
+            result['calendar_state'] = 'not_connected'
+            result['message'] += ' · Google Calendar chưa liên kết'
+            return result
+        calendar = client.request('POST', '/v1/google/sync')
+        if calendar.get('error') or calendar.get('conflicts'):
+            result['calendar_state'] = 'error'
+            result['message'] += ' · Google Calendar còn lỗi; xem Tài khoản'
+        elif calendar.get('scheduled_events') == 0:
+            result['calendar_state'] = 'no_schedule'
+            result['message'] += ' · Google Calendar chưa có giờ thực hiện để gửi'
+        elif ('scheduled_events' in calendar and
+                calendar.get('exported_events', 0) < calendar['scheduled_events']):
+            result['calendar_state'] = 'deferred'
+            result['message'] += ' · Google Calendar còn lịch chưa gửi; xem Tài khoản'
+        elif calendar.get('connected') and calendar.get('last_sync'):
+            result['calendar_state'] = 'synced'
+            result['message'] += ' · Đã đồng bộ Google Calendar'
+        else:
+            result['calendar_state'] = 'busy'
+            result['message'] += ' · Google Calendar đang đồng bộ'
+    except CloudError:
+        # Account upload remains a success; provider errors must not turn it into
+        # "lost local data" or a false Calendar-success message.
+        result['calendar_state'] = 'deferred'
+        result['message'] += ' · Google Calendar đang chờ; xem Tài khoản'
+    return result

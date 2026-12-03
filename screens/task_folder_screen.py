@@ -92,12 +92,12 @@ def build_focus_panel(page, user, navigate, on_changed, compact=False):
     ], spacing=8), bgcolor='#FAFAFA', padding=20, border_radius=8)
 
 
-def build_task_folder(page, user, navigate, task_id):
+def build_task_folder(page, user, navigate, task_id, subtask_id=None, subtask_title=None):
     c = palette(page)
     content = ft.Column(spacing=18, expand=True)
-    state = {'selected': None}
+    state = {'selected': subtask_id, 'requested_title': subtask_title}
     message = ft.Text('', size=13, color=c['text'])
-    entry = ft.TextField(hint_text='Thêm công việc nhỏ rồi nhấn Enter', expand=True, text_size=14, max_length=500, counter='')
+    entry = ft.TextField(hint_text='Thêm việc nhỏ rồi nhấn Enter', expand=True, text_size=14, max_length=500, counter='')
 
     def show_error(exc):
         message.value = str(exc) if isinstance(exc, ValueError) else 'Chưa lưu được thay đổi. Hãy thử lại.'
@@ -136,7 +136,7 @@ def build_task_folder(page, user, navigate, task_id):
         try:
             TaskFocus.add_child(user.id, task_id, entry.value or '')
             entry.value = ''
-            message.value = 'Đã thêm công việc nhỏ.'
+            message.value = 'Đã thêm việc nhỏ.'
             render()
         except Exception as exc:
             show_error(exc)
@@ -151,24 +151,28 @@ def build_task_folder(page, user, navigate, task_id):
             if update:
                 page.update()
             return
+        if state['selected'] is None and state['requested_title']:
+            matching = [child for child in task.subtasks if child.get('title') == state['requested_title']]
+            if len(matching) == 1:
+                state['selected'] = matching[0]['id']
+            state['requested_title'] = None
         active = TaskFocus.current(user.id)
         entry.disabled = task.status == 'cancelled'
         done, total = task.subtask_progress
         status = 'Đã hoàn thành' if task.status == 'done' else 'Đã hủy' if task.status == 'cancelled' else 'Quá hạn' if task.is_overdue else 'Đang thực hiện'
         controls = [
             ft.Row([ft.TextButton('Công việc', icon=ft.Icons.ARROW_BACK, on_click=lambda e: navigate('tasks', project_id=task.project_id)),
-                    ft.Icon(ft.Icons.CHEVRON_RIGHT, size=16, color=c['muted']), ft.Text('Thư mục', color=c['muted'], size=13)]),
+                    ft.Icon(ft.Icons.CHEVRON_RIGHT, size=16, color=c['muted']), ft.Text('Chi tiết', color=c['muted'], size=13)]),
             ft.Row([ft.Icon(ft.Icons.FOLDER_OPEN_OUTLINED, size=32, color=c['text']),
                     ft.Text(task.title, size=28, weight=ft.FontWeight.W_600, expand=True, selectable=True),
-                    ft.TextButton('Sửa thư mục', icon=ft.Icons.EDIT_OUTLINED, on_click=lambda e: navigate('task_edit', task=task))], spacing=12),
-            ft.Text(f'{done}/{total} công việc hoàn thành · {status}' if total else status, size=14, color=c['muted']),
+                    ft.TextButton('Sửa công việc', icon=ft.Icons.EDIT_OUTLINED, on_click=lambda e: navigate('task_edit', task=task))], spacing=12),
+            ft.Text(f'{done}/{total} việc nhỏ hoàn thành · {status}' if total else status, size=14, color=c['muted']),
         ]
         if task.description:
             controls.append(ft.Text(task.description, size=15, color=c['muted'], selectable=True))
         controls.append(build_focus_panel(page, user, navigate, render))
-        controls.extend([ft.Row([entry, ft.IconButton(icon=ft.Icons.ADD, tooltip='Thêm công việc nhỏ', disabled=task.status == 'cancelled', on_click=add)]), message,
-                         ft.Text('Công việc trong thư mục', size=17, weight=ft.FontWeight.W_600),
-                         ft.Text('Bấm tên để xem chi tiết. Chọn Tập trung để làm một việc tại một thời điểm.', size=13, color=c['muted'])])
+        controls.extend([ft.Row([entry, ft.IconButton(icon=ft.Icons.ADD, tooltip='Thêm việc nhỏ', disabled=task.status == 'cancelled', on_click=add)]), message,
+                         ft.Text('Việc nhỏ', size=17, weight=ft.FontWeight.W_600)])
         for index, child in enumerate(task.subtasks):
             child_id = child['id']
             completed = subtask_done(child)
@@ -186,7 +190,7 @@ def build_task_folder(page, user, navigate, task_id):
             if targeted:
                 info.append('Đang tập trung')
             file_row = ft.Row([
-                ft.Checkbox(value=completed, disabled=task.status == 'cancelled', tooltip='Bỏ hoàn thành' if completed else 'Hoàn thành công việc nhỏ',
+                ft.Checkbox(value=completed, disabled=task.status == 'cancelled', tooltip='Bỏ hoàn thành' if completed else 'Hoàn thành việc nhỏ',
                             on_change=lambda e, key=child_id: finish(key, bool(e.control.value))),
                 ft.Container(content=ft.Row([
                     ft.Icon(ft.Icons.TASK_ALT if completed else ft.Icons.INSERT_DRIVE_FILE_OUTLINED, size=21, color=c['muted']),
@@ -216,7 +220,7 @@ def build_task_folder(page, user, navigate, task_id):
             controls.append(ft.Container(ft.Column(parts, spacing=0), bgcolor=c['selected'] if selected or targeted else None,
                                          border=ft.Border(bottom=ft.BorderSide(1,c['line'])), padding=ft.Padding.symmetric(horizontal=4)))
         if not task.subtasks:
-            controls.extend([ft.Text('Thư mục chưa có việc nhỏ. Thêm bước đầu tiên ở ô phía trên.', size=15, color=c['muted']),
+            controls.extend([ft.Text('Chưa có việc nhỏ.', size=15, color=c['muted']),
                              ft.TextButton('Tập trung vào công việc này', icon=ft.Icons.MY_LOCATION,
                                            disabled=task.status in ('done','cancelled'), on_click=lambda e: focus()),
                              ft.TextButton('Bỏ hoàn thành' if task.status == 'done' else 'Đánh dấu hoàn thành công việc', icon=ft.Icons.CHECK,

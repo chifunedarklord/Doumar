@@ -74,12 +74,26 @@ def build_projects(page, user, navigate):
                       spacing=18, expand=True, scroll=ft.ScrollMode.AUTO)
 
 
+def build_app_settings(page, user, navigate):
+    from screens.cloud_screen import build_reminder_settings
+    return ft.Column([
+        ft.Text('Cài đặt ứng dụng', size=30, weight=ft.FontWeight.W_600),
+        ft.Text('Thông báo và hoạt động nền trên thiết bị này.', size=14, color='#666666'),
+        build_reminder_settings(page, user),
+        ft.Divider(),
+        ft.Text('Doumar · TaskFlow', size=18, weight=ft.FontWeight.W_600),
+    ], spacing=18, scroll=ft.ScrollMode.AUTO, expand=True,
+       horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+
+
 def build_account_settings(page, user, navigate, on_logout):
-    from screens.cloud_screen import build_sync_panel, build_reminder_settings
+    from screens.cloud_screen import build_sync_panel
     from screens.google_calendar_screen import build_google_panel
     from core.database import Storage
     from core.services import AuthService
     from dataclasses import replace
+    from components.subscription_panel import SubscriptionPanel
+    subscription_panel = SubscriptionPanel(page, user, navigate)
     name = ft.TextField(label="Tên hiển thị", value=user.full_name, text_size=14)
     start = ft.TextField(label="Bắt đầu làm việc / học", value=user.work_start, width=230)
     end = ft.TextField(label="Kết thúc", value=user.work_end, width=230)
@@ -106,6 +120,7 @@ def build_account_settings(page, user, navigate, on_logout):
             AIMemoryService.remember(user.id, 'preference', 'planning_profile', profile, 1.0)
             from utils.ai_helper import invalidate_context_cache
             invalidate_context_cache(user.id)
+            subscription_panel.refresh()
             message.value = "Đã lưu cài đặt."
         except ValueError:
             message.value = "Nhập giờ HH:MM hợp lệ; giờ kết thúc phải sau giờ bắt đầu."
@@ -124,12 +139,11 @@ def build_account_settings(page, user, navigate, on_logout):
         page.update()
 
     return ft.Column([
-        ft.Text("Cài đặt tài khoản", size=30, weight=ft.FontWeight.W_600),
-        ft.Text(' · '.join(value for value in (user.settings.get('cloud_username', user.username), user.settings.get('cloud_email', user.email)) if value), color="#666666"),
+        ft.Text("Tài khoản", size=30, weight=ft.FontWeight.W_600),
+        subscription_panel,
         build_sync_panel(page, user),
-        name, ft.Row([start, end], wrap=True), ft.Row([ft.OutlinedButton("Lưu cài đặt", on_click=save)]),
+        name, ft.Row([start, end], wrap=True), ft.Row([ft.OutlinedButton("Lưu hồ sơ", on_click=save)]),
         ft.TextButton("Cập nhật hồ sơ và thói quen cho AI", on_click=lambda e: navigate('planning_profile')),
-        ft.Divider(), build_reminder_settings(page, user),
         ft.Divider(), build_google_panel(page, user),
         ft.Divider(), ft.Text("Đổi mật khẩu", size=20, weight=ft.FontWeight.W_600), old, password, confirm_password,
         ft.Row([ft.OutlinedButton("Đổi mật khẩu", on_click=change_password)]), message,
@@ -217,9 +231,10 @@ def build_data(page, user, navigate, on_restored=None):
     return ft.Column([
         ft.Text("Dữ liệu", size=30, weight=ft.FontWeight.W_600),
         build_sync_panel(page, user, on_download=on_restored),
+        ft.TextButton('Đồng bộ và khôi phục lịch',icon=ft.Icons.SYNC,on_click=lambda e:navigate('sync')),
         ft.Divider(color=c["line"]),
         ft.Text("Sao lưu và xuất dữ liệu", size=20, weight=ft.FontWeight.W_600),
-        ft.Text("JSON gồm công việc, dự án, lịch và lịch sử chat của tài khoản hiện tại. CSV dùng để xem danh sách công việc trong bảng tính.", color=c["muted"]),
+        ft.Text("JSON: sao lưu toàn bộ. CSV: danh sách công việc.", color=c["muted"]),
         ft.Row([backup, csv_button], wrap=True),
         ft.Text("Khôi phục", size=20, weight=ft.FontWeight.W_600), restore_button,
         ft.TextButton("Mở Thùng rác", icon=ft.Icons.DELETE_OUTLINE, on_click=lambda e: navigate("trash")), message,
@@ -239,130 +254,40 @@ def build_trash(page, user, navigate):
             message.value = "Không khôi phục được công việc. Hãy thử lại."
         page.update()
 
+    def purge(task_id):
+        def cancel(_):
+            dialog.open = False
+            page.update()
+        def confirm(_):
+            try:
+                Workspace.purge_task(user.id, task_id)
+                message.value = "Đã xóa vĩnh viễn. Lịch Google sẽ tự cập nhật khi có kết nối."
+                dialog.open = False
+                render()
+            except ValueError as exc:
+                message.value = str(exc)
+            page.update()
+        dialog = ft.AlertDialog(title=ft.Text("Xóa vĩnh viễn công việc?"),
+            content=ft.Text("Không thể khôi phục công việc này từ thùng rác. Lịch liên kết cũng sẽ được xóa khỏi Google Calendar."),
+            actions=[ft.TextButton("Hủy", on_click=cancel), ft.TextButton("Xóa vĩnh viễn", on_click=confirm)])
+        page.overlay.append(dialog)
+        dialog.open = True
+        page.update()
+
     def render():
         content.controls = [ft.Row([
             ft.Text(item["title"], expand=True, max_lines=2),
             ft.Text(item["deleted_at"][:10], size=12, color="#666666"),
             ft.TextButton("Khôi phục", on_click=lambda e, task_id=item["id"]: restore(task_id)),
+            ft.TextButton("Xóa vĩnh viễn", on_click=lambda e, task_id=item["id"]: purge(task_id)),
         ]) for item in Workspace.trash(user.id)]
         if not content.controls:
             content.controls = [ft.Text("Thùng rác đang trống.", color="#666666")]
     render()
     return ft.Column([ft.Text("Thùng rác", size=30, weight=ft.FontWeight.W_600),
-                      ft.Text("Công việc đã xóa có thể được khôi phục."), message, content], spacing=20, expand=True, scroll=ft.ScrollMode.AUTO)
+                      message, content], spacing=20, expand=True, scroll=ft.ScrollMode.AUTO)
 
 
 def build_schedule(page, user, navigate):
-    c = palette(page)
-    day = ft.TextField(label="Ngày", value=date.today().isoformat(), width=160, text_size=13)
-    title = ft.TextField(label="Tên lịch cố định", expand=True, text_size=13)
-    start = ft.TextField(label="Bắt đầu", value="09:00", width=110, text_size=13)
-    end = ft.TextField(label="Kết thúc", value="10:00", width=110, text_size=13)
-    message = ft.Text()
-    saved = ft.Column(spacing=8)
-    proposal_view = ft.Column(spacing=8)
-    state = {"proposal": None, "day": None}
-    apply_button = ft.OutlinedButton("Áp dụng lịch đề xuất", disabled=True)
-
-    def read_day():
-        return date.fromisoformat(day.value.strip()).isoformat()
-
-    def render():
-        try:
-            blocks = Workspace.blocks(user.id, read_day())
-            saved.controls = [ft.Row([
-                ft.Text(item["start_at"][11:16] + "–" + item["end_at"][11:16], width=115, size=13),
-                ft.Text(item["title"], expand=True, max_lines=2),
-                ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, tooltip="Xóa khoảng lịch", on_click=lambda e, item=item: remove(item["id"])),
-            ]) for item in blocks] or [ft.Text("Chưa có lịch trong ngày này.", color=c["muted"])]
-        except ValueError:
-            message.value = "Nhập ngày theo YYYY-MM-DD."
-
-    def remove(block_id):
-        try:
-            Workspace.delete_block(user.id, block_id)
-            render()
-        except Exception:
-            message.value = "Không xóa được khoảng lịch."
-        page.update()
-
-    def add(_):
-        try:
-            current_day = read_day()
-            Workspace.save_blocks(user.id, [{"title": title.value.strip(), "start_at": current_day + "T" + start.value.strip(), "end_at": current_day + "T" + end.value.strip()}])
-            title.value = ""
-            message.value = "Đã lưu lịch cố định."
-            render()
-        except (ValueError, TypeError) as exc:
-            message.value = str(exc)
-        except Exception:
-            message.value = "Không lưu được lịch. Hãy thử lại."
-        page.update()
-
-    def propose(_):
-        from core.planning import propose_day
-        from core.access import require_feature
-        try:
-            require_feature(user.id, "smart_schedule")
-            selected_day = read_day()
-            now = datetime.now()
-            fixed = [item for item in Workspace.blocks(user.id, selected_day) if item["source"] != "proposal" or datetime.fromisoformat(item['start_at']) < now]
-            tasks = TaskService.get_tasks(user.id)
-            ongoing_ids = {item['task_id'] for item in fixed if item.get('task_id')}
-            tasks = [task for task in tasks if task.id not in ongoing_ids]
-            result = propose_day(tasks, fixed, selected_day, user.work_start, user.work_end)
-            accepted, rejected = result["blocks"], result["unscheduled"]
-            state.update(proposal=accepted, day=selected_day)
-            proposal_view.controls = []
-            for item in accepted:
-                begin = ft.TextField(value=item['start_at'][11:16], label='Bắt đầu', width=110, text_size=13)
-                finish = ft.TextField(value=item['end_at'][11:16], label='Kết thúc', width=110, text_size=13)
-                item['_begin'], item['_finish'] = begin, finish
-                proposal_view.controls.append(ft.Row([begin, finish, ft.Text(item['title'], expand=True)], spacing=12))
-            if rejected:
-                proposal_view.controls.append(ft.Text("Chưa xếp đủ: " + "; ".join(dict.fromkeys(rejected)), color=c["muted"]))
-            apply_button.disabled = not accepted
-            message.value = "Đề xuất theo ưu tiên, phụ thuộc và giờ trống. Lịch đã bắt đầu được giữ. Bạn có thể sửa giờ trước khi áp dụng; chưa thay đổi dữ liệu."
-        except Exception as exc:
-            message.value = str(exc) if isinstance(exc, ValueError) else "Không tạo được lịch đề xuất."
-        page.update()
-
-    def apply(_):
-        try:
-            from core.access import require_feature
-            require_feature(user.id, 'smart_schedule')
-            if not state["proposal"] or read_day() != state["day"]:
-                raise ValueError("Ngày đã thay đổi. Hãy tạo lại đề xuất.")
-            edited = []
-            for item in state['proposal']:
-                begin = datetime.fromisoformat(state['day'] + 'T' + item['_begin'].value.strip())
-                finish = datetime.fromisoformat(state['day'] + 'T' + item['_finish'].value.strip())
-                original_minutes = (datetime.fromisoformat(item['end_at']) - datetime.fromisoformat(item['start_at'])).total_seconds()
-                if (finish - begin).total_seconds() != original_minutes:
-                    raise ValueError('Giữ nguyên thời lượng từng phiên khi dời giờ; sửa thời lượng công việc rồi đề xuất lại nếu cần.')
-                edited.append({key: value for key, value in dict(item, start_at=begin.isoformat(), end_at=finish.isoformat()).items() if not key.startswith('_')})
-            Workspace.save_blocks(user.id, edited, replace_day=state["day"])
-            state["proposal"] = None
-            apply_button.disabled = True
-            proposal_view.controls.clear()
-            message.value = "Đã áp dụng lịch. Hạn hoàn thành công việc được giữ nguyên."
-            render()
-        except Exception as exc:
-            message.value = str(exc) if isinstance(exc, ValueError) else "Không áp dụng được lịch; hãy thử lại."
-        page.update()
-    apply_button.on_click = apply
-    def change_day(_):
-        state["proposal"] = None
-        apply_button.disabled = True
-        proposal_view.controls.clear()
-        render()
-        page.update()
-    day.on_submit = change_day
-    render()
-    return ft.Column([
-        ft.Text("Lịch làm việc", size=30, weight=ft.FontWeight.W_600),
-        ft.Row([day, ft.OutlinedButton("Xem ngày", on_click=change_day), ft.TextButton("Sắp xếp lại phần còn lại", icon=ft.Icons.EVENT_REPEAT, on_click=propose)], wrap=True),
-        ft.Row([title, start, end, ft.IconButton(icon=ft.Icons.ADD, tooltip="Thêm lịch cố định", on_click=add)]),
-        message, saved, ft.Divider(color=c["line"]), proposal_view, apply_button,
-        ft.Text("Lịch đề xuất dùng giờ làm việc trong Cài đặt. Lịch cố định nhắc lúc bắt đầu. Bật nhắc nền trong Cài đặt để nhận thông báo khi đóng cửa sổ.", size=12, color=c["muted"]),
-    ], spacing=18, expand=True, scroll=ft.ScrollMode.AUTO)
+    from screens.calendar_screen import build_calendar
+    return build_calendar(page,user,navigate)

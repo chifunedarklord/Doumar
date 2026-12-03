@@ -10,6 +10,9 @@ from core.billing import NoRedirect, https_url
 
 
 def configured(method):
+    if method == 'vnpay':
+        from server.vnpay import configured as vnpay_configured
+        return vnpay_configured()
     if not os.getenv('TASKFLOW_PUBLIC_URL'):
         return False
     if method == 'visa':
@@ -27,6 +30,9 @@ def request(url, headers, data):
 
 def create(order):
     """Hosted Visa payment for one month/year; renewal is explicit, never auto-debited."""
+    if order['method'] == 'vnpay':
+        from server.vnpay import create as create_vnpay
+        return create_vnpay(order)
     if order['method'] == 'bank_qr':
         return create_payos(order)
     key = os.getenv('STRIPE_SECRET_KEY', '')
@@ -100,6 +106,9 @@ def verified_payos_event(raw):
 def status(order):
     """Reconcile a specific merchant order if a webhook was delayed or lost."""
     from urllib.parse import quote
+    if order['method'] == 'vnpay':
+        from server.vnpay import status as vnpay_status
+        return vnpay_status(order)
     if order['method'] == 'visa':
         result = request('https://api.stripe.com/v1/checkout/sessions/' + quote(order['provider'], safe=''),
                          {'Authorization': 'Bearer ' + os.environ['STRIPE_SECRET_KEY']}, None)

@@ -19,6 +19,34 @@ def _id(user_id, kind, original):
 from core.task_validation import validate_task
 
 
+def _archive_calendar_block(db, user_id, block):
+    now = datetime.now().astimezone().isoformat()
+    original = {key: getattr(block, key) for key in ('id', 'task_id', 'title', 'start_at', 'end_at', 'source', 'updated_at')}
+    from core.calendar_rules import metadata_for
+    metadata = db.query(AIMemoryModel).filter_by(user_id=user_id, memory_type='preference', key='calendar_meta:' + block.id).first()
+    if metadata:
+        original['metadata'] = metadata_for([{'memory_type':'preference','key':metadata.key,'value':metadata.value}], block.id)
+    values = {'calendar_recovery:block:' + block.id: json.dumps(original, ensure_ascii=False),
+              'calendar_deleted:block:' + block.id: now}
+    if block.task_id:
+        values['calendar_suppressed:' + block.task_id] = 'deleted_schedule'
+    for key, value in values.items():
+        memory = db.query(AIMemoryModel).filter_by(user_id=user_id, memory_type='preference', key=key).first()
+        if memory:
+            memory.value, memory.updated_at = value, now
+        else:
+            db.add(AIMemoryModel(user_id=user_id, memory_type='preference', key=key,
+                value=value, confidence=1.0, updated_at=now))
+    # SessionLocal disables autoflush. Make shared task markers visible to the
+    # next block archived in this same transaction, without committing it.
+    db.flush()
+
+
+def _notify_change(user_id):
+    from core.intelligence.event_bus import EventBus, Events
+    EventBus.get_instance().publish(Events.ANALYTICS_UPDATE, {"user_id": user_id})
+
+
 class Workspace:
     @staticmethod
     def quick_add(user_id, title, start_at, minutes=30, reminder=15):
@@ -69,7 +97,7 @@ class Workspace:
                 for r in db.query(AIMemoryModel).filter(AIMemoryModel.user_id == user_id, AIMemoryModel.memory_type.in_(('project', 'recurrence', 'preference', 'habit', 'goal', 'state', 'performance')))],
             'sessions': [{k: getattr(r, k) for k in ('id', 'title', 'created_at', 'updated_at')} for r in db.query(ChatSessionModel).filter_by(user_id=user_id)],
             'messages': [{k: getattr(r, k) for k in ('session_id', 'role', 'text', 'timestamp')} for r in db.query(ChatMessageModel).filter_by(user_id=user_id).order_by(ChatMessageModel.id)],
-            'blocks': [{k: getattr(r, k) for k in ('id', 'task_id', 'title', 'start_at', 'end_at', 'source')} for r in db.query(ScheduleBlockModel).filter_by(user_id=user_id)],
+            'blocks': [{k: getattr(r, k) for k in ('id', 'task_id', 'title', 'start_at', 'end_at', 'source', 'updated_at')} for r in db.query(ScheduleBlockModel).filter_by(user_id=user_id)],
             'trash': [{'id': r.id, 'payload': r.payload, 'deleted_at': r.deleted_at} for r in db.query(TaskTrashModel).filter_by(user_id=user_id)]}
 
     @staticmethod
@@ -96,7 +124,7 @@ class Workspace:
             start, end = datetime.fromisoformat(raw['start_at']), datetime.fromisoformat(raw['end_at'])
             if end <= start or start.tzinfo or end.tzinfo or (raw.get('task_id') and raw['task_id'] not in task_ids):
                 raise ValueError('Khoảng lịch đồng bộ không hợp lệ.')
-            blocks.append(ScheduleBlockModel(user_id=user_id, **{k: raw.get(k) for k in ('id', 'task_id', 'title', 'start_at', 'end_at', 'source')}))
+            blocks.append(ScheduleBlockModel(user_id=user_id, **{k: (raw.get(k) or '' if k == 'updated_at' else raw.get(k)) for k in ('id', 'task_id', 'title', 'start_at', 'end_at', 'source', 'updated_at')}))
         for raw in payload.get('trash', []):
             task = Task(**dict(raw['payload'], user_id=user_id))
             validate_task(task)
@@ -188,12 +216,15 @@ class Workspace:
 
     @staticmethod
     def blocks(user_id, day=None):
+        if day:
+            from core.calendar_service import CalendarService
+            return CalendarService.events(user_id, day, day)
         with SessionLocal() as db:
             query = db.query(ScheduleBlockModel).filter_by(user_id=user_id)
             if day:
                 query = query.filter(ScheduleBlockModel.start_at >= day + "T00:00",
                                      ScheduleBlockModel.start_at < (date.fromisoformat(day) + timedelta(days=1)).isoformat() + "T00:00")
-            return [{key: getattr(row, key) for key in ("id", "task_id", "title", "start_at", "end_at", "source")}
+            return [{key: getattr(row, key) for key in ("id", "task_id", "title", "start_at", "end_at", "source", "updated_at")}
                     for row in query.order_by(ScheduleBlockModel.start_at).all()]
 
     @staticmethod
@@ -215,10 +246,20 @@ class Workspace:
             if first["end_at"] > following["start_at"]:
                 raise ValueError("Các khoảng thời gian bị trùng nhau.")
         with SessionLocal.begin() as db:
+            if db.bind.dialect.name == 'sqlite':
+                from sqlalchemy import text
+                db.execute(text('BEGIN IMMEDIATE'))
             existing = db.query(ScheduleBlockModel).filter_by(user_id=user_id).all()
             if replace_day:
                 existing = [row for row in existing if not (row.start_at[:10] == replace_day and row.source == "proposal" and datetime.fromisoformat(row.start_at) >= datetime.now())]
+            from core.calendar_rules import expand_blocks
+            memories = [{k: getattr(m, k) for k in ('memory_type', 'key', 'value')} for m in
+                        db.query(AIMemoryModel).filter_by(user_id=user_id, memory_type='preference')]
+            base_blocks = [{k: getattr(r, k) for k in ('id', 'start_at', 'end_at', 'title')} for r in existing]
             for block in validated:
+                occurrences = expand_blocks(base_blocks, memories, block['start_at'][:10], block['end_at'][:10])
+                if any(block['start_at'] < row['end_at'] and row['start_at'] < block['end_at'] for row in occurrences):
+                    raise ValueError('Lịch trùng với một khoảng thời gian đã lưu. Hãy điều chỉnh trước khi áp dụng.')
                 task_id = block.get("task_id")
                 if task_id:
                     task = db.query(TaskModel).filter_by(id=task_id, user_id=user_id).first()
@@ -227,11 +268,16 @@ class Workspace:
                 if any(block["start_at"] < row.end_at and row.start_at < block["end_at"] for row in existing):
                     raise ValueError("Lịch trùng với một khoảng thời gian đã lưu. Hãy điều chỉnh trước khi áp dụng.")
             if replace_day:
-                db.query(ScheduleBlockModel).filter_by(user_id=user_id, source="proposal").filter(
+                removed = db.query(ScheduleBlockModel).filter_by(user_id=user_id, source="proposal").filter(
                     ScheduleBlockModel.start_at >= max(replace_day + "T00:00", datetime.now().isoformat()),
-                    ScheduleBlockModel.start_at < (date.fromisoformat(replace_day) + timedelta(days=1)).isoformat() + "T00:00",
-                ).delete(synchronize_session=False)
+                    ScheduleBlockModel.start_at < (date.fromisoformat(replace_day) + timedelta(days=1)).isoformat() + "T00:00").all()
+                for old_block in removed:
+                    _archive_calendar_block(db, user_id, old_block)
+                    db.delete(old_block)
             for block in validated:
+                if block.get('task_id'):
+                    db.query(AIMemoryModel).filter_by(user_id=user_id, memory_type='preference',
+                        key='calendar_suppressed:' + block['task_id']).delete()
                 db.add(ScheduleBlockModel(id=str(uuid.uuid4()), user_id=user_id,
                     task_id=block.get("task_id"), title=str(block["title"])[:500],
                     start_at=block["start_at"], end_at=block["end_at"],
@@ -240,13 +286,26 @@ class Workspace:
     @staticmethod
     def delete_block(user_id, block_id):
         with SessionLocal.begin() as db:
-            db.query(ScheduleBlockModel).filter_by(user_id=user_id, id=block_id).delete()
+            block = db.query(ScheduleBlockModel).filter_by(user_id=user_id, id=block_id).first()
+            if not block:
+                return
+            _archive_calendar_block(db, user_id, block)
+            db.delete(block)
+        _notify_change(user_id)
 
     @staticmethod
-    def trash_task(user_id, task_id):
+    def trash_task(user_id, task_id, expected_revision=None, block_if_focused=False):
         from core.repositories import Storage
         with SessionLocal.begin() as db:
-            row = db.query(TaskModel).filter_by(id=task_id, user_id=user_id).first()
+            if block_if_focused:
+                from core.task_focus import lock_unfocused_task
+                lock_unfocused_task(db,user_id,task_id)
+            elif expected_revision is not None and db.bind.dialect.name == 'sqlite':
+                from sqlalchemy import text
+                db.execute(text('BEGIN IMMEDIATE'))
+            row = db.query(TaskModel).filter_by(id=task_id, user_id=user_id).with_for_update().first()
+            if expected_revision is not None and (row is None or row.updated_at != expected_revision):
+                raise ValueError('Công việc đã thay đổi. Bỏ chọn rồi chọn lại bản mới.')
             if row is None:
                 raise ValueError("Không tìm thấy công việc của tài khoản này.")
             old = db.get(TaskTrashModel, task_id)
@@ -257,8 +316,20 @@ class Workspace:
                 db.flush()
             db.add(TaskTrashModel(id=task_id, user_id=user_id,
                                  payload=asdict(Storage._orm_to_task(row)), deleted_at=datetime.now().isoformat()))
-            db.query(ScheduleBlockModel).filter_by(user_id=user_id, task_id=task_id).delete()
+            for block in db.query(ScheduleBlockModel).filter_by(user_id=user_id, task_id=task_id).all():
+                _archive_calendar_block(db, user_id, block)
+                db.delete(block)
             db.delete(row)
+        _notify_change(user_id)
+
+    @staticmethod
+    def purge_task(user_id, task_id):
+        with SessionLocal.begin() as db:
+            row = db.query(TaskTrashModel).filter_by(id=task_id, user_id=user_id).first()
+            if row is None:
+                raise ValueError("Không tìm thấy công việc trong thùng rác của bạn.")
+            db.delete(row)
+        _notify_change(user_id)
 
     @staticmethod
     def trash(user_id):
@@ -277,6 +348,7 @@ class Workspace:
             validate_task(task)
             db.add(TaskModel(**asdict(task)))
             db.delete(row)
+        _notify_change(user_id)
 
     @staticmethod
     def backup(user_id):
@@ -291,7 +363,7 @@ class Workspace:
                         for row in db.query(ChatSessionModel).filter_by(user_id=user_id).all()]
             messages = [{key: getattr(row, key) for key in ("session_id", "role", "text", "timestamp")}
                         for row in db.query(ChatMessageModel).filter_by(user_id=user_id).order_by(ChatMessageModel.id).all()]
-            blocks = [{key: getattr(row, key) for key in ("id", "task_id", "title", "start_at", "end_at", "source")}
+            blocks = [{key: getattr(row, key) for key in ("id", "task_id", "title", "start_at", "end_at", "source", "updated_at")}
                       for row in db.query(ScheduleBlockModel).filter_by(user_id=user_id).all()]
         return {"format": "taskflow-workspace", "version": 1, "exported_at": datetime.now().isoformat(),
                 "tasks": tasks, "memories": memories, "sessions": sessions, "messages": messages, "blocks": blocks}

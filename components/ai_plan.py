@@ -20,12 +20,33 @@ def build_plan(plan, page, user_id, on_changed, on_refine):
     def refresh():
         count = sum(bool(box.value) for i, box in enumerate(checks) if i not in saved)
         bulk.content = f'Xác nhận lưu ({count})'
-        bulk.disabled = count == 0 or not ready
+        bulk.disabled = count == 0 or malformed
         if page:
             page.update()
 
-    def save(indices):
-        if not ready:
+    def save(indices, confirmed_draft=False):
+        indices = [i for i in indices if i not in saved]
+        if malformed or not indices:
+            return
+        if not ready and not confirmed_draft:
+            def cancel(_):
+                dialog.open = False
+                page.update()
+            def confirm(_):
+                dialog.open = False
+                save(indices, confirmed_draft=True)
+            details = ['Kế hoạch còn sơ bộ. Chỉ những việc đã chọn sẽ được lưu theo thông tin đang hiển thị:']
+            details.extend('• ' + str(tasks[i].get('title') or 'Chưa có tên') for i in indices)
+            details.extend('Giả định: ' + str(v) for v in plan.get('assumptions') or [])
+            details.extend('Chưa rõ: ' + str(v) for v in plan.get('missing_information') or [])
+            details.append('Việc chưa có giờ chỉ vào danh sách. Việc có giờ vào cả lịch nếu không trùng lịch đã lưu.')
+            dialog = ft.AlertDialog(title=ft.Text('Lưu công việc từ bản sơ bộ?'),
+                content=ft.Column([ft.Text(text) for text in details], tight=True, scroll=ft.ScrollMode.AUTO),
+                actions=[ft.TextButton('Tiếp tục điều chỉnh', on_click=cancel),
+                         ft.FilledButton('Xác nhận lưu các việc này', on_click=confirm)])
+            page.overlay.append(dialog)
+            dialog.open = True
+            page.update()
             return
         count = 0
         errors = 0
@@ -78,11 +99,11 @@ def build_plan(plan, page, user_id, on_changed, on_refine):
     if tasks:
         sections.extend([ft.Divider(color=Colors.BORDER), ft.Text('Công việc đề xuất', size=18, weight=ft.FontWeight.W_600)])
     for i, item in enumerate(tasks):
-        box = ft.Checkbox(value=False, disabled=not ready or i in saved, on_change=lambda _: refresh(),
+        box = ft.Checkbox(value=False, disabled=malformed or i in saved, on_change=lambda _: refresh(),
                           tooltip='Chọn công việc để lưu',
                           fill_color={ft.ControlState.SELECTED: '#111111', ft.ControlState.DEFAULT: '#FFFFFF'},
                           check_color='#FFFFFF', border_side=ft.BorderSide(1.2, '#777777'))
-        button = ft.TextButton('Đã lưu' if i in saved else 'Xác nhận lưu', disabled=not ready or i in saved, on_click=lambda _, index=i: save([index]))
+        button = ft.TextButton('Đã lưu' if i in saved else 'Xác nhận lưu', disabled=malformed or i in saved, on_click=lambda _, index=i: save([index]))
         checks.append(box)
         buttons.append(button)
         sections.append(ft.Row([box, ft.Column([
@@ -92,16 +113,17 @@ def build_plan(plan, page, user_id, on_changed, on_refine):
                     (f" · Hạn: {item['due_date']} {item.get('due_time') or ''}" if item.get('due_date') else ''), size=14, color=Colors.TEXT_SECONDARY),
             *[ft.Text(f"{j+1}. {sub.get('title', '')}" + (f" · {sub['start_at']} → {sub.get('end_at') or 'theo thời lượng'}" if sub.get('start_at') else ''), size=14, color=Colors.TEXT_SECONDARY)
               for j, sub in enumerate(item.get('subtasks') or [])],
-        ], spacing=3, expand=True), button], spacing=8))
+        ], spacing=3, expand=True)], spacing=8))
+        sections.append(ft.Row([button], alignment=ft.MainAxisAlignment.END))
     if tasks:
         def select_all(e):
             for i, box in enumerate(checks):
-                if ready and i not in saved:
+                if not malformed and i not in saved:
                     box.value = e.control.value
             refresh()
-        sections.extend([ft.Checkbox(label='Chọn tất cả', disabled=not ready, on_change=select_all), bulk, message])
+        sections.extend([ft.Checkbox(label='Chọn tất cả', disabled=malformed or len(saved) == len(tasks), on_change=select_all), bulk, message])
     if not ready:
-        sections.append(ft.Text('Bản sơ bộ — hãy trả lời câu hỏi hoặc yêu cầu điều chỉnh trước khi xác nhận lưu.', size=15, color=Colors.TEXT_SECONDARY))
+        sections.append(ft.Text('Bản sơ bộ · Chọn công việc để lưu hoặc trả lời để điều chỉnh.', size=15, color=Colors.TEXT_SECONDARY))
     for missing in plan.get('missing_information') or []:
         sections.append(ft.Text('Cần làm rõ: ' + str(missing), size=15))
     if plan.get('follow_up_question'):

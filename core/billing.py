@@ -63,7 +63,17 @@ class BillingClient:
                 if not isinstance(result, dict):
                     raise BillingError("Phản hồi thanh toán không hợp lệ.")
                 return result
-        except (URLError, HTTPError, OSError, UnicodeError, json.JSONDecodeError) as exc:
+        except HTTPError as exc:
+            message = None
+            try:
+                body = json.loads(exc.read(4096))
+                candidate = body.get('error') if isinstance(body, dict) else None
+                if isinstance(candidate, str) and 0 < len(candidate) <= 500:
+                    message = candidate
+            except (ValueError, UnicodeError, OSError):
+                pass
+            raise BillingError(message or 'Dịch vụ thanh toán chưa xử lý được yêu cầu. Hãy thử lại sau.') from exc
+        except (URLError, OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise BillingError("Không kết nối được dịch vụ thanh toán. Hãy thử lại sau.") from exc
 
     def entitlement(self, account_id):
@@ -80,7 +90,7 @@ class BillingClient:
         return result
 
     def create_checkout(self, account_id, plan, cycle, method, request_id=None):
-        if plan not in ("plus", "pro") or cycle not in ("monthly", "annual") or method not in ("visa", "bank_qr"):
+        if plan not in ("plus", "pro") or cycle not in ("monthly", "annual") or method not in ("visa", "bank_qr", "vnpay"):
             raise BillingError("Gói hoặc phương thức thanh toán không hợp lệ.")
         # The server computes the price and promotion eligibility; the client
         # deliberately does not send an amount or a first-purchase claim.
@@ -94,7 +104,7 @@ class BillingClient:
             raise BillingError("Số tiền thanh toán không hợp lệ.")
         if result.get('demo'):
             raise BillingError('Dịch vụ thanh toán chưa được cấu hình cho bản chính thức.')
-        if method == "visa":
+        if method in ("visa", "vnpay"):
             https_url(result.get("checkout_url"))
         else:
             if result.get('hosted_qr') is True:

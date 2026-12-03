@@ -114,7 +114,7 @@ class Storage:
             return [cls._orm_to_task(m) for m in models]
 
     @classmethod
-    def save_task(cls, task: Task, expected_revision=None) -> bool:
+    def save_task(cls, task: Task, expected_revision=None, execution=None, block_if_focused=False) -> bool:
         """Save task (upsert). Returns True if this was a new task, False if update."""
         from core.workspace import validate_task
         from core.task_rules import reconcile_subtasks
@@ -122,7 +122,10 @@ class Storage:
         reconcile_subtasks(task)
         task.updated_at = datetime.now().isoformat()
         with SessionLocal() as db:
-            if expected_revision is not None and db.bind.dialect.name == 'sqlite':
+            if block_if_focused:
+                from core.task_focus import lock_unfocused_task
+                lock_unfocused_task(db,task.user_id,task.id)
+            elif (expected_revision is not None or execution is not None) and db.bind.dialect.name == 'sqlite':
                 from sqlalchemy import text
                 db.execute(text('BEGIN IMMEDIATE'))
             m = db.query(TaskModel).filter(TaskModel.id == task.id).first()
@@ -130,6 +133,9 @@ class Storage:
                 raise ValueError('Công việc đã thay đổi. Sao chép nội dung đang sửa rồi mở lại công việc để xem bản mới.')
             if m is not None and m.user_id != task.user_id:
                 raise ValueError("Công việc không thuộc tài khoản hiện tại.")
+            if execution is not None:
+                from core.editor_schedule import apply_editor_schedule
+                apply_editor_schedule(db,task,execution)
             is_new = m is None
             previous_title = m.title if m is not None else None
             was_done = not is_new and m.status == "done"
@@ -336,7 +342,7 @@ class Storage:
             db.commit()
 
     @classmethod
-    def get_work_sessions(cls, user_id: str, limit: int = 100) -> List[dict]:
+    def get_work_sessions(cls, user_id: str, limit: Optional[int] = 100) -> List[dict]:
         with SessionLocal() as db:
             models = db.query(WorkSessionModel).filter(WorkSessionModel.user_id == user_id).order_by(WorkSessionModel.started_at.desc()).limit(limit).all()
             return [

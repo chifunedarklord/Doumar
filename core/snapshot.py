@@ -72,6 +72,8 @@ def validate_snapshot(payload):
             raise ValueError('Mã công việc trong Thùng rác không khớp.')
         datetime.fromisoformat(raw['deleted_at'])
     for raw in payload.get('blocks', []):
+        if raw.get('updated_at'):
+            datetime.fromisoformat(raw['updated_at'])
         begin, end = datetime.fromisoformat(raw['start_at']), datetime.fromisoformat(raw['end_at'])
         if begin.tzinfo or end.tzinfo or end <= begin or raw.get('source') not in ('proposal', 'manual') or (raw.get('task_id') and raw['task_id'] not in identities['tasks']):
             raise ValueError('Khoảng lịch đồng bộ không hợp lệ.')
@@ -94,6 +96,10 @@ def validate_snapshot(payload):
             raise ValueError('Dữ liệu ghi nhớ trùng khóa.')
         memory_keys.add(key)
         string(raw.get('value'), 100000, True)
+        if raw['memory_type'] == 'preference' and raw['key'].startswith('calendar_meta:'):
+            import json
+            from core.calendar_rules import validate_metadata
+            validate_metadata(json.loads(raw['value']))
         if type(raw.get('confidence')) not in (float, int) or not 0 <= raw['confidence'] <= 1:
             raise ValueError('Dữ liệu ghi nhớ không hợp lệ.')
         datetime.fromisoformat(raw['updated_at'])

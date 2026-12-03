@@ -465,6 +465,28 @@ class ServerTests(unittest.TestCase):
         self.api.settle(oid,provider,order['amount'],'VND');first=self.api.entitlement(self.uid)
         self.api.settle(oid,provider,order['amount'],'VND');self.assertEqual(first,self.api.entitlement(self.uid));self.assertEqual(first['plan'],'plus')
 
+    def test_vnpay_demo_creates_new_pending_orders(self):
+        (status, first, _), data = self.checkout(payment_method='vnpay')
+        self.assertEqual(status, 200)
+        (status, second, _), _ = self.checkout(payment_method='vnpay')
+        self.assertEqual(status, 200)
+        self.assertNotEqual(first['order_id'], second['order_id'])
+        self.assertNotEqual(first['checkout_url'], second['checkout_url'])
+        self.assertEqual(self.call('POST','/v1/billing/checkouts',data)[1]['order_id'], first['order_id'])
+        with self.api.store.connect() as db:
+            rows = db.execute('SELECT status FROM orders WHERE account=?', (self.uid,)).fetchall()
+        self.assertEqual([r['status'] for r in rows], ['pending', 'pending'])
+        self.assertEqual(self.api.entitlement(self.uid)['plan'], 'free')
+
+    def test_older_vnpay_plus_payment_preserves_active_pro(self):
+        (_, plus, _), _ = self.checkout(payment_method='vnpay', plan='plus')
+        (_, pro, _), _ = self.checkout(payment_method='vnpay', plan='pro')
+        self.api.settle(pro['order_id'], 'test-'+pro['order_id'], pro['amount'], 'VND')
+        before = self.api.entitlement(self.uid)
+        self.api.settle(plus['order_id'], 'test-'+plus['order_id'], plus['amount'], 'VND')
+        self.assertEqual(self.api.entitlement(self.uid), before)
+        self.assertEqual(self.call('GET','/v1/billing/checkouts/'+plus['order_id'])[1]['status'], 'paid')
+
     def test_pending_order_blocks_second_purchase(self):
         """Có đơn chờ thì chặn đơn mới để tránh hai lần ưu đãi đầu tiên."""
         self.assertEqual(self.checkout()[0][0],200)
@@ -803,13 +825,13 @@ class GoogleTransformTests(unittest.TestCase):
         self.assertEqual(payload['tasks'][0]['due_time'],'16:00');validate_snapshot(payload)
 
     def test_all_day_event_and_google_deletion(self):
-        """Sự kiện cả ngày không có giờ; xóa phía Google đưa công việc vào Thùng rác."""
+        """Sự kiện cả ngày không có giờ; xóa phía Google chỉ bỏ lịch, giữ công việc và bản khôi phục."""
         from server.google_calendar import import_event
         payload=self.payload();event={'id':'day','summary':'Ngày nghỉ','start':{'date':'2027-01-02'},'end':{'date':'2027-01-03'}}
         local_id=import_event(payload,'u',event)
         self.assertIsNone(payload['tasks'][0]['due_time']);self.assertEqual(payload['blocks'],[])
         import_event(payload,'u',{'id':'day','status':'cancelled'},local_id)
-        self.assertEqual(payload['tasks'],[]);self.assertEqual(len(payload['trash']),1)
+        self.assertEqual(len(payload['tasks']),1);self.assertEqual(payload['tasks'][0]['due_date'],'2027-01-02');self.assertTrue(payload['memories'])
 
     def test_google_preserves_subtask_slot_title(self):
         """Xuất lịch việc nhỏ giữ tên từng bước, không đổi thành tên cha."""
@@ -837,14 +859,18 @@ def walk_controls(node):
     import flet as ft
     if isinstance(content,ft.Control):yield from walk_controls(content)
 
-for label,route in [('Thêm thư mục','task_edit'),('Lịch','calendar'),('Dự án','projects'),('Thùng rác','trash')]:
+for label,route in [('Công việc','tasks'),('Lịch','calendar'),('Dự án','projects'),('Thùng rác','trash')]:
     def nav_button(self,label=label,route=route):
         import core.compat
         from screens.desktop_screen import build_tasks
         visited=[];page=SimpleNamespace(update=lambda:None,on_keyboard_event=None)
         view=build_tasks(page,self.user,lambda r,**kwargs:visited.append(r))
         button=next(c for c in walk_controls(view) if getattr(c,'content',None)==label and getattr(c,'on_click',None))
-        button.on_click(None);self.assertEqual(visited[-1],route)
+        header=tuple(view.controls[:-1])
+        button.on_click(None)
+        self.assertEqual(visited,[])
+        self.assertEqual(tuple(view.controls[:-1]),header)
+        self.assertEqual(button.style.bgcolor,'#111111')
     case(LocalDataTests,'visible_navigation_'+route,'Thanh công cụ: nút '+label+' hiển thị trực tiếp và mở đúng '+route+'.',nav_button)
 
 
@@ -857,12 +883,12 @@ def task_search_and_filters(self):
     page=SimpleNamespace(update=lambda:None,on_keyboard_event=None)
     view=build_tasks(page,self.user,lambda *args,**kwargs:None)
     def labels():return [c.value for c in walk_controls(view) if isinstance(c,ft.Text)]
-    self.assertIn('1 thư mục',labels())
+    self.assertIn('1 công việc',labels())
     filter=next(c for c in walk_controls(view) if isinstance(c,ft.Dropdown) and c.value=='active')
-    filter.on_select(SimpleNamespace(control=SimpleNamespace(value='all')));self.assertIn('2 thư mục',labels())
+    filter.on_select(SimpleNamespace(control=SimpleNamespace(value='all')));self.assertIn('2 công việc',labels())
     search=next(c for c in walk_controls(view) if isinstance(c,ft.TextField) and c.hint_text=='Tìm công việc…')
-    search.on_change(SimpleNamespace(control=SimpleNamespace(value='BƯỚC NHỎ')));self.assertIn('1 thư mục',labels())
-    search.on_change(SimpleNamespace(control=SimpleNamespace(value='không tồn tại')));self.assertIn('0 thư mục',labels())
+    search.on_change(SimpleNamespace(control=SimpleNamespace(value='BƯỚC NHỎ')));self.assertIn('1 công việc',labels())
+    search.on_change(SimpleNamespace(control=SimpleNamespace(value='không tồn tại')));self.assertIn('0 công việc',labels())
 case(LocalDataTests,'task_search_filters','Danh sách: bộ lọc hoàn thành, tìm tên việc nhỏ không phân biệt hoa/thường và kết quả trống.',task_search_and_filters)
 
 
@@ -873,3 +899,130 @@ def refresh_button(self):
     button=next(c for c in walk_controls(view) if getattr(c,'content',None)=='Làm mới')
     button.on_click(None)
 case(LocalDataTests,'refresh_button','Thanh công cụ: Làm mới đọc lại danh sách và không lỗi khi dữ liệu trống.',refresh_button)
+
+
+def quick_add_click_flow(self):
+    import core.compat
+    import flet as ft
+    from screens.desktop_screen import build_tasks
+    visited=[]
+    view=build_tasks(SimpleNamespace(update=lambda:None,on_keyboard_event=None),self.user,lambda route,**kw:visited.append(route))
+    fields=[c for c in walk_controls(view) if isinstance(c,ft.TextField)]
+    self.assertEqual([c.hint_text for c in fields],['Tìm công việc…'])
+    button=next(c for c in walk_controls(view) if getattr(c,'content',None)=='Thêm công việc')
+    self.assertFalse(button.disabled)
+    button.on_click(None)
+    self.assertEqual(visited,['task_edit'])
+    self.assertEqual(Storage.get_tasks(self.uid),[])
+case(LocalDataTests,'quick_add_click_flow','Trang chủ chỉ có một ô tìm kiếm và nút thêm mở form.',quick_add_click_flow)
+
+
+def vnpay_ipn_contract(self):
+    from server.vnpay import signature
+    from urllib.parse import urlencode
+    oid=str(uuid.uuid4());provider=uuid.UUID(oid).hex
+    with self.api.store.connect() as db:
+        db.execute('INSERT INTO orders VALUES (?,?,?,?,?,?,?,?,?,?,?)',(oid,self.uid,'vnpay-'+oid,'plus','monthly','vnpay',49000,'pending',time.time(),provider,'{}'))
+    env={'VNPAY_TMN_CODE':'TESTCODE','VNPAY_HASH_SECRET':'test-secret','TASKFLOW_PUBLIC_URL':'https://demo.example.invalid'}
+    with patch.dict(os.environ,env):
+        def call(values):
+            values=dict(values);values['vnp_SecureHash']=signature(values)
+            return self.call('GET','/v1/webhooks/vnpay',auth=False,QUERY_STRING=urlencode(values))[1]
+        values={'vnp_TmnCode':'TESTCODE','vnp_TxnRef':provider,'vnp_Amount':'4900000','vnp_ResponseCode':'00','vnp_TransactionStatus':'00','vnp_TransactionNo':'123'}
+        self.assertEqual(call(dict(values,vnp_Amount='100'))['RspCode'],'04')
+        self.assertEqual(self.api.entitlement(self.uid)['plan'],'free')
+        # The signed checkout URL is public; it must not be usable as an IPN.
+        checkout={k:v for k,v in values.items() if k not in ('vnp_ResponseCode','vnp_TransactionStatus','vnp_TransactionNo')}
+        checkout['vnp_Command']='pay'
+        self.assertEqual(call(checkout)['RspCode'],'99')
+        self.assertEqual(call(values)['RspCode'],'00')
+        expiry=self.api.entitlement(self.uid)['valid_until']
+        self.assertEqual(call(values)['RspCode'],'02')
+        self.assertEqual(self.api.entitlement(self.uid)['valid_until'],expiry)
+        self.assertEqual(self.api.entitlement(self.uid)['plan'],'plus')
+case(ServerTests,'vnpay_ipn_contract','VNPAY IPN WSGI: sai tiền/checkout replay bị từ chối; trả phí kích hoạt đúng một lần.',vnpay_ipn_contract)
+
+
+def google_calendar_callback_reports_actionable_error(self):
+    from server.google_calendar import GoogleError
+    with patch.object(self.api.google,'callback',side_effect=GoogleError('Google chưa cấp quyền truy cập nền. Hãy liên kết lại và cho phép truy cập.')):
+        status,data,_=self.call('GET','/v1/google/callback',auth=False,QUERY_STRING='state=test&code=test')
+    self.assertEqual(status,400)
+    self.assertIn('quyền truy cập nền',data['error'])
+case(ServerTests,'google_calendar_callback_reports_actionable_error','Callback Calendar hiển thị lỗi hướng dẫn cụ thể thay vì che thành Yêu cầu không hợp lệ.',google_calendar_callback_reports_actionable_error)
+
+
+def date_time_pickers_persist_task_and_child(self):
+    import flet as ft
+    from screens.desktop_screen import build_editor
+    dialogs=[];visited=[]
+    page=SimpleNamespace(update=lambda:None,on_keyboard_event=None,show_dialog=dialogs.append)
+    task=self.task(subtasks=[{'title':'Child'}])
+    view=build_editor(page,self.user,lambda route,**kw:visited.append(route),task=task)
+    def field(label):return next(c for c in walk_controls(view) if isinstance(c,ft.TextField) and c.label==label)
+    parent_day=date.today()+timedelta(days=7)
+    child_day=parent_day-timedelta(days=1)
+    for label,value in [('Hạn hoàn thành',datetime.combine(parent_day,datetime.min.time())),('Hạn riêng',datetime.combine(child_day,datetime.min.time()))]:
+        control=field(label);self.assertTrue(control.read_only)
+        control.on_click(None);picker=dialogs[-1];picker.value=value;picker.on_change(None)
+    for label,stamp in [('Giờ hạn','16:30'),('Giờ hạn riêng','14:05')]:
+        control=field(label)
+        control.on_click(None);picker=dialogs[-1];picker.value=datetime.strptime(stamp,'%H:%M').time();picker.on_change(None)
+    save=next(c for c in walk_controls(view) if getattr(c,'content',None)=='Lưu công việc')
+    save.on_click(None)
+    saved=next(t for t in Storage.get_tasks(self.uid) if t.id==task.id)
+    self.assertEqual(saved.due_date,parent_day.isoformat())
+    self.assertEqual(saved.due_time,'16:30')
+    self.assertEqual(saved.subtasks[0]['due_time'],'14:05')
+    self.assertEqual(saved.subtasks[0]['due_date'],child_day.isoformat())
+    self.assertEqual(visited,['tasks'])
+case(LocalDataTests,'date_time_pickers_persist_task_and_child','Chọn ngày/giờ từ picker rồi lưu giữ đúng hạn công việc và việc con.',date_time_pickers_persist_task_and_child)
+
+
+def editor_requires_execution_fields_before_calendar_save(self):
+    import flet as ft
+    from screens.desktop_screen import build_editor
+    dialogs=[];visited=[]
+    page=SimpleNamespace(update=lambda:None,on_keyboard_event=None,show_dialog=dialogs.append)
+    view=build_editor(page,self.user,lambda route,**kwargs:visited.append(route))
+    controls=list(walk_controls(view))
+    name=next(c for c in controls if isinstance(c,ft.TextField) and c.label=='Tên công việc')
+    name.value='Có lịch thực hiện'
+    switch=next(c for c in controls if isinstance(c,ft.Switch) and c.label=='Lên lịch thực hiện')
+    switch.value=True;switch.on_change(None)
+    save=next(c for c in walk_controls(view) if getattr(c,'content',None)=='Lưu công việc')
+    save.on_click(None)
+    self.assertEqual(Storage.get_tasks(self.uid),[])
+    self.assertTrue(all(c.error_text for c in walk_controls(view) if isinstance(c,ft.TextField) and c.label in ['Ngày thực hiện','Giờ bắt đầu','Giờ kết thúc']))
+    values={'Ngày thực hiện':self.day,'Giờ bắt đầu':'09:00','Giờ kết thúc':'10:00'}
+    for control in walk_controls(view):
+        if isinstance(control,ft.TextField) and control.label in values:control.value=values[control.label]
+    save.on_click(None)
+    self.assertEqual(len(Storage.get_tasks(self.uid)),1)
+    self.assertEqual(len(Workspace.blocks(self.uid)),1)
+    self.assertEqual(visited,['tasks'])
+case(LocalDataTests,'editor_requires_execution_fields_before_calendar_save','Form báo từng trường còn thiếu; đủ ngày/giờ thực hiện thì lưu cả công việc và lịch.',editor_requires_execution_fields_before_calendar_save)
+
+
+def editor_preserves_existing_multiday_schedule(self):
+    import flet as ft
+    from screens.desktop_screen import build_editor
+    from core.editor_schedule import editor_block_id
+    from core.orm import ScheduleBlockModel
+    task=self.task()
+    start=self.day+'T23:00:00'
+    end=(date.fromisoformat(self.day)+timedelta(days=1)).isoformat()+'T01:00:00'
+    with SessionLocal.begin() as db:
+        db.add(ScheduleBlockModel(id=editor_block_id(self.uid,task.id),user_id=self.uid,task_id=task.id,title=task.title,start_at=start,end_at=end,source='manual'))
+    before=Workspace.blocks(self.uid)
+    page=SimpleNamespace(update=lambda:None,on_keyboard_event=None)
+    visited=[]
+    view=build_editor(page,self.user,lambda route,**kwargs:visited.append(route),task=task)
+    notes=next(c for c in walk_controls(view) if isinstance(c,ft.TextField) and c.label=='Ghi chú')
+    notes.value='Only notes changed'
+    save=next(c for c in walk_controls(view) if getattr(c,'content',None)=='Lưu công việc')
+    save.on_click(None)
+    self.assertEqual(visited,['tasks'])
+    self.assertEqual(Workspace.blocks(self.uid),before)
+    self.assertEqual(Storage.get_tasks(self.uid)[0].notes,'Only notes changed')
+case(LocalDataTests,'editor_preserves_existing_multiday_schedule','Sửa ghi chú không ghi lại/cắt ngắn lịch qua đêm đã chỉnh từ Google.',editor_preserves_existing_multiday_schedule)

@@ -29,6 +29,13 @@ def _lock(db, user_id):
         raise ValueError('Không tìm thấy tài khoản hiện tại.')
 
 
+def lock_unfocused_task(db,user_id,task_id):
+    """Serialize bulk writes with focus start/stop on the same account lock."""
+    _lock(db,user_id)
+    if db.query(WorkSessionModel).filter_by(user_id=user_id,task_id=task_id,ended_at=None).first():
+        raise ValueError('Hãy kết thúc phiên tập trung của công việc này trước.')
+
+
 def _describe(row):
     try:
         metadata = json.loads(row.notes or '{}')
@@ -70,7 +77,7 @@ class TaskFocus:
         task = TaskFocus.task(user_id, task_id)
         child = next((s for s in task.subtasks if s.get('id') == child_id), None)
         if child is None:
-            raise ValueError('Việc nhỏ đã thay đổi. Hãy mở lại thư mục.')
+            raise ValueError('Việc nhỏ đã thay đổi. Hãy mở lại công việc.')
         if task.status == 'cancelled':
             raise ValueError('Công việc đã hủy. Hãy khôi phục trước khi cập nhật.')
         child['status'], child['done'] = ('done' if done else 'todo'), bool(done)
@@ -87,7 +94,7 @@ class TaskFocus:
         from core.services import TaskService
         task = TaskFocus.task(user_id, task_id)
         if task.subtasks:
-            raise ValueError('Hãy hoàn thành từng việc nhỏ trong thư mục.')
+            raise ValueError('Hãy hoàn thành từng việc nhỏ trong công việc.')
         if task.status == 'cancelled':
             raise ValueError('Công việc đã hủy. Hãy khôi phục trước khi cập nhật.')
         if (task.status == 'done') != bool(done):
@@ -126,7 +133,7 @@ class TaskFocus:
             if child_id and (child is None or subtask_done(child)):
                 raise ValueError('Việc nhỏ không còn tồn tại hoặc đã hoàn thành.')
             if task.subtasks and not child_id:
-                raise ValueError('Hãy chọn một việc nhỏ trong thư mục để tập trung.')
+                raise ValueError('Hãy chọn một việc nhỏ trong công việc để tập trung.')
             active = db.query(WorkSessionModel).filter_by(user_id=user_id, ended_at=None).first()
             if active:
                 info = _describe(active)

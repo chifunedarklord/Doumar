@@ -41,3 +41,6 @@ qrcode[pil]>=8.0
 pystray>=0.19,<1
 keyring>=25,<27
 tzdata>=2025
+
+# RFC 5545 calendar recurrence, shared by desktop and API.
+python-dateutil>=2.9,<3

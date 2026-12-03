@@ -19,7 +19,7 @@ Hồ sơ tự khai được lưu trong settings và bản ghi preference `planni
 
 ## Áp dụng bản cập nhật
 
-Khởi động lại ứng dụng từ mã mới. Nếu dùng AI qua máy chủ, cập nhật cùng mã nguồn và khởi động lại dịch vụ máy chủ để nạp chính sách chung. Các bản ứng dụng đã phát hành cần được cập nhật để có bảng hỏi và giao diện mới; sửa mã cục bộ không tự cập nhật thiết bị khách hàng. Không cần thay đổi schema cho bản nâng cấp này.
+Khởi động lại ứng dụng từ mã mới. Nếu dùng AI qua máy chủ, cập nhật cùng mã nguồn và khởi động lại dịch vụ máy chủ để nạp chính sách chung. Các bản ứng dụng đã phát hành cần được cập nhật để có bảng hỏi và giao diện mới; sửa mã cục bộ không tự cập nhật thiết bị khách hàng. Bản cập nhật demo 27/11 thêm cột timestamp lịch qua migration tự động, giữ dữ liệu hiện có.
 
 ## Kiểm chứng
 

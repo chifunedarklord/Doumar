@@ -1515,7 +1515,7 @@ def build_ai_screen(page: ft.Page, user, on_navigate, compact=False, on_close=No
 
         if not sorted_t:
             card_content = ft.Container(
-                content=ft.Text("🎉 Không có task nào — rảnh thôi!",
+                content=ft.Text("Chưa có công việc.",
                                 size=Typography.BODY, color=Colors.SUCCESS),
                 padding=ft.padding.all(14),
             )
@@ -1524,7 +1524,7 @@ def build_ai_screen(page: ft.Page, user, on_navigate, compact=False, on_close=No
             see_all_btn = ft.Container(
                 content=ft.Row([
                     ft.Icon(ft.Icons.CHECKLIST_ROUNDED, size=13, color=Colors.PRIMARY),
-                    ft.Text("Xem tất cả task", size=Typography.TINY,
+                    ft.Text("Xem công việc", size=Typography.TINY,
                             color=Colors.PRIMARY, weight=Typography.SEMIBOLD),
                 ], spacing=6, alignment=ft.MainAxisAlignment.CENTER),
                 height=34, border_radius=Radius.MD,
@@ -1538,7 +1538,7 @@ def build_ai_screen(page: ft.Page, user, on_navigate, compact=False, on_close=No
                 [
                     ft.Row([
                         ft.Icon(ft.Icons.AUTO_AWESOME_ROUNDED, size=13, color=Colors.PRIMARY),
-                        ft.Text("Task ưu tiên cao nhất", size=Typography.SMALL,
+                        ft.Text("Ưu tiên cao", size=Typography.SMALL,
                                 color=Colors.TEXT_PRIMARY, weight=Typography.BOLD,
                                 expand=True),
                         ft.Text(f"{len(sorted_t)} task", size=Typography.TINY,
@@ -1916,7 +1916,7 @@ def build_ai_screen(page: ft.Page, user, on_navigate, compact=False, on_close=No
                 )
 
             if compact:
-                welcome_text = "Tôi có thể giúp bạn tạo công việc, sắp xếp kế hoạch hoặc xem lại tiến độ. Bạn muốn bắt đầu từ đâu?"
+                welcome_text = "Bạn muốn lên kế hoạch gì?"
             chat_lv.controls.append(_bubble(welcome_text, is_user=False, animate=False))
             ChatService.add_message(user.id, _state["session_id"], "model", welcome_text)
         else:
@@ -2079,8 +2079,7 @@ def build_ai_screen(page: ft.Page, user, on_navigate, compact=False, on_close=No
         if standalone:
             header.content = ft.Row([
                 ft.Image(src="ink-cat.png", width=52, height=52, fit=ft.BoxFit.CONTAIN),
-                ft.Column([ft.Text("Chat AI", size=28, weight=Typography.SEMIBOLD, color=Colors.TEXT_PRIMARY),
-                           ft.Text("Doumar · Trợ lý lên kế hoạch", size=16, color=Colors.TEXT_SECONDARY)], spacing=2, expand=True),
+                ft.Column([ft.Text("Chat AI", size=28, weight=Typography.SEMIBOLD, color=Colors.TEXT_PRIMARY)], spacing=2, expand=True),
                 ft.IconButton(icon=ft.Icons.ADD_COMMENT_OUTLINED, tooltip="Chat mới", on_click=_start_new_chat),
                 ft.IconButton(icon=ft.Icons.HISTORY_OUTLINED, tooltip="Lịch sử trò chuyện", on_click=toggle_history),
             ])

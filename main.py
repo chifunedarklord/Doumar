@@ -68,15 +68,12 @@ def main(page: ft.Page):
     page.spacing      = 0
 
     # ── App state ─────────────────────────────────────────────
-    current_user = {"u": AuthService.get_current_user()}
-    if current_user['u']:
-        from core.cloud import restore_session
-        restore_session(current_user['u'].id)
+    current_user = {"u": AuthService.restore_current_user()}
     active_tab   = {"t": "tasks"}
     chat_cache = {"content": None}
     tasks_refresh = {"callback": None}
     navigation_guard = {'callback': None}
-    cloud_message = ft.Text('Lưu trên máy', size=11, color='#666666')
+    cloud_message = ft.Text('Lưu trên máy', size=11, color='#666666', max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)
     page.window.prevent_close = True
     async def close_window():
         await page.window.destroy()
@@ -126,24 +123,28 @@ def main(page: ft.Page):
 
 
         from screens.desktop_screen import build_tasks, build_editor, build_report
-        from screens.workspace_screen import build_schedule, build_plans, build_data, build_trash, build_projects, build_account_settings
+        from screens.workspace_screen import build_schedule, build_plans, build_data, build_trash, build_projects, build_account_settings, build_app_settings
         from screens.upgrade_screen import build_upgrade, build_checkout, build_locked
         from core.access import access_for
         from screens.onboarding_screen import build_onboarding_screen
         from screens.task_folder_screen import build_task_folder
+        from screens.search_screen import build_search
+        from screens.sync_screen import build_sync_tools
         builders = {
+            "sync":      lambda: build_sync_tools(page, user, navigate),
+            "search":    lambda: build_search(page, user, navigate),
             "tasks":     lambda: build_tasks(page, user, navigate, register_refresh=lambda callback: tasks_refresh.update(callback=callback), project_id=kwargs.get("project_id")),
             "calendar":  lambda: build_schedule(page, user, navigate),
             "report":    lambda: build_report(page, user, navigate),
             "profile":   lambda: build_account_settings(page, user, navigate, logout_user),
             "ai":        build_chat_page,
-            "settings":  lambda: build_account_settings(page, user, navigate, logout_user),
-            "planning_profile": lambda: build_onboarding_screen(page, user, lambda: navigate('settings')),
-            "task_folder": lambda: build_task_folder(page, user, navigate, kwargs.get('task_id')),
+            "settings":  lambda: build_app_settings(page, user, navigate),
+            "planning_profile": lambda: build_onboarding_screen(page, user, lambda: navigate('profile')),
+            "task_folder": lambda: build_task_folder(page, user, navigate, kwargs.get('task_id'), subtask_id=kwargs.get('subtask_id'), subtask_title=kwargs.get('subtask_title')),
             "task_edit": lambda: build_editor(page, user, navigate, kwargs.get("task"), register_guard=lambda callback: navigation_guard.update(callback=callback)),
             "projects":  lambda: build_projects(page, user, navigate),
             "plans":     lambda: build_upgrade(page, user, navigate),
-            "checkout":  lambda: build_checkout(page, user, navigate, kwargs.get("plan"), kwargs.get("cycle", "monthly"), request_id=kwargs.get('request_id'), payment_method=kwargs.get('payment_method')),
+            "checkout":  lambda: build_checkout(page, user, navigate, kwargs.get("plan"), kwargs.get("cycle", "monthly"), request_id=kwargs.get('request_id'), payment_method=kwargs.get('payment_method'), on_access_changed=refresh_subscription_ui),
             "data":      lambda: build_data(page, user, navigate, on_restored=lambda: chat_cache.update(content=None)),
             "trash":     lambda: build_trash(page, user, navigate),
         }
@@ -152,6 +153,9 @@ def main(page: ft.Page):
         required_feature = {"ai": "ai_chat", "projects": "projects"}.get(route)
         screen_area.content = build_locked(page, user, navigate, required_feature) if required_feature and not access_for(user.id).allows(required_feature) else builder()
         readable(screen_area.content)
+        if route != 'search':
+            from components.navigation_keys import search_shortcut
+            page.on_keyboard_event = search_shortcut(navigate,page.on_keyboard_event)
         
         # Hide navbar on sub-screens
         if nav_bar_ref.current:
@@ -207,11 +211,22 @@ def main(page: ft.Page):
         show_auth()
 
 
+    def refresh_subscription_ui():
+        if not current_user['u']:
+            return
+        if nav_bar_ref.current:
+            nav_bar_ref.current.content = build_sidebar()
+        from components.subscription_panel import SubscriptionPanel
+        for control in getattr(screen_area.content, 'controls', []) or []:
+            if isinstance(control, SubscriptionPanel):
+                control.refresh()
+        page.update()
+
     def build_sidebar():
         from screens.desktop_screen import palette
         c = palette(page)
         def item(label, icon, route):
-            selected = active_tab["t"] == route or (route == "tasks" and active_tab["t"] in ("projects", "task_folder", "task_edit", "trash")) or (route == "plans" and active_tab["t"] == "checkout")
+            selected = active_tab["t"] == route or (route == "tasks" and active_tab["t"] in ("projects", "task_folder", "task_edit", "trash")) or (route == "plans" and active_tab["t"] == "checkout") or (route == "data" and active_tab["t"] == "sync")
             return ft.Container(
                 content=ft.Row([ft.Icon(icon, size=18, color=c["text"]), ft.Text(label, size=16, color=c["text"], weight=ft.FontWeight.W_600 if selected else ft.FontWeight.W_400, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS, expand=True)], spacing=10),
                 padding=ft.Padding.symmetric(horizontal=12, vertical=10), border_radius=5,
@@ -219,15 +234,17 @@ def main(page: ft.Page):
                 on_click=lambda e: navigate(route), ink=True,
             )
         user = current_user["u"]
+        from core.access import access_for
+        from core.subscription import subscription_info
+        paid = subscription_info(access_for(user.id))["active_paid"]
         return ft.Column([
             ft.Container(ft.Row([ft.Icon(ft.Icons.CHECK_BOX_OUTLINED, size=20, color=c["text"]), ft.Text("TaskFlow", size=16, weight=ft.FontWeight.W_600, color=c["text"])], spacing=9), padding=12),
             ft.Container(height=20),
-            item("Công việc", ft.Icons.CHECK_BOX_OUTLINED, "tasks"),
-            item("Lịch làm việc", ft.Icons.CALENDAR_TODAY_OUTLINED, "calendar"),
+            item("Trang chủ", ft.Icons.HOME_OUTLINED, "tasks"),
             item("Chat AI", ft.Icons.CHAT_BUBBLE_OUTLINE, "ai"),
             item("Báo cáo", ft.Icons.BAR_CHART, "report"),
             ft.Container(expand=True),
-            item("Nâng cấp", ft.Icons.WORKSPACE_PREMIUM_OUTLINED, "plans"),
+            *([] if paid else [item("Nâng cấp", ft.Icons.WORKSPACE_PREMIUM_OUTLINED, "plans")]),
             item("Dữ liệu", ft.Icons.SAVE_ALT, "data"),
             ft.Container(cloud_message, padding=ft.Padding.symmetric(horizontal=12, vertical=6), on_click=lambda e: navigate('data')),
             item("Cài đặt", ft.Icons.SETTINGS_OUTLINED, "settings"),
@@ -298,19 +315,24 @@ def main(page: ft.Page):
         bus = EventBus.get_instance()
         bus.subscribe(Events.TASK_COMPLETED, _on_task_completed)
         bus.subscribe(Events.SESSION_ENDED, _on_session_ended)
+        bus.subscribe(Events.ANALYTICS_UPDATE, lambda event: _request_sync(event['data'].get('user_id')))
+
     except Exception as e:
         print(f"[EventBus] Setup error: {e}")
 
     _sync_running = threading.Event()
+    _sync_launch_lock = threading.Lock()
+    _sync_pending = set()
 
     def _sync_account(uid):
         try:
-            from core.sync import synchronize
+            from core.sync import synchronize_with_calendar
             from core.repositories import Storage
-            result = synchronize(uid, can_download=lambda: bool(current_user['u'] and current_user['u'].id == uid and active_tab['t'] not in ('task_edit', 'ai')))
+            result = synchronize_with_calendar(uid, can_download=lambda: bool(current_user['u'] and current_user['u'].id == uid and active_tab['t'] not in ('task_edit', 'ai')))
             async def finished(account_id, info):
                 if current_user['u'] and current_user['u'].id == account_id:
                     cloud_message.value = info['message']
+                    cloud_message.tooltip = info['message']
                     if info['state'] in ('downloaded', 'merged'):
                         chat_cache['content'] = None
                         fresh = next((u for u in Storage.get_users() if u.id == account_id), None)
@@ -329,7 +351,26 @@ def main(page: ft.Page):
             except Exception:
                 pass
         finally:
-            _sync_running.clear()
+            with _sync_launch_lock:
+                _sync_running.clear()
+                again = uid in _sync_pending
+                _sync_pending.discard(uid)
+            if again:
+                _request_sync(uid)
+
+    def _request_sync(uid):
+        from core.cloud import session_for
+        if not uid or not current_user['u'] or current_user['u'].id != uid or not session_for(uid):
+            return
+        with _sync_launch_lock:
+            if _sync_running.is_set():
+                _sync_pending.add(uid)
+                return
+            _sync_running.set()
+            try:
+                threading.Thread(target=_sync_account, args=(uid,), daemon=True).start()
+            except Exception:
+                _sync_running.clear()
 
     def _notification_worker():
         tick = 0
@@ -386,11 +427,21 @@ def main(page: ft.Page):
                 except Exception:
                     logging.getLogger(__name__).exception("Reminder delivery failed")
 
+                if tick % 6 == 1:
+                    try:
+                        from core.access import access_for
+                        confirmed = access_for(uid, refresh=True)
+                        async def subscription_updated(account_id, access):
+                            if current_user['u'] and current_user['u'].id == account_id:
+                                refresh_subscription_ui()
+                                from core.subscription import remind_expiring
+                                remind_expiring(page, current_user['u'], navigate, access)
+                        page.run_task(subscription_updated, uid, confirmed)
+                    except Exception:
+                        logging.getLogger(__name__).exception('Subscription refresh failed')
+
                 if tick % 6 == 1 and active_tab['t'] not in ('task_edit', 'ai'):
-                    from core.cloud import session_for
-                    if session_for(uid) and not _sync_running.is_set():
-                        _sync_running.set()
-                        threading.Thread(target=_sync_account, args=(uid,), daemon=True).start()
+                    _request_sync(uid)
 
                 # AI Memory update every 5 minutes (30 ticks)
                 if tick % 30 == 0:
@@ -413,8 +464,16 @@ if __name__ == "__main__":
     if '--background' in sys.argv:
         from core.reminders import run_agent
         run_agent()
-    elif '--quick-add' in sys.argv:
-        from screens.quick_add_screen import quick_add_main
-        ft.run(quick_add_main)
     else:
-        ft.run(main, assets_dir="assets")
+        from core.local_server import local_api
+        from core.local_tunnel import local_tunnel
+        try:
+            with local_api(), local_tunnel():
+                if '--quick-add' in sys.argv:
+                    from screens.quick_add_screen import quick_add_main
+                    ft.run(quick_add_main)
+                else:
+                    ft.run(main, assets_dir=os.path.join(os.path.dirname(__file__), "assets"))
+        except RuntimeError as exc:
+            print(f"[TaskFlow] {exc}", file=sys.stderr)
+            sys.exit(1)

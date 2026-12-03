@@ -51,3 +51,6 @@ social_requests = table('social_requests', Column('ticket_hash', String(64), pri
     Column('verifier', String(128), nullable=False), Column('expires', Float(53), nullable=False),
     Column('status', String(20), nullable=False), Column('account', String(36), ForeignKey('accounts.id')),
     Column('error', Text))
+
+service_heartbeats = table('service_heartbeats', Column('id', String(36), primary_key=True),
+    Column('service', String(64), nullable=False), Column('updated', Float(53), nullable=False))
